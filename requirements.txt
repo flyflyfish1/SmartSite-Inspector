@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+ultralytics>=8.4
+opencv-python
+numpy<2
+jinja2
+python-multipart
+pymysql
+python-dotenv
+openai
+cryptography
+huggingface_hub
+# torch + torchvision: 请从 https://pytorch.org 手动安装 CUDA 版本
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121

@@ -1,0 +1,35 @@
+# ── 虚拟环境 ──
+.venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+
+# ── 数据集（体积过大，不入库）──
+datasets/
+coco128/
+
+# ── 训练产物 ──
+runs/
+
+# ── 业务运行产物 ──
+alerts/
+uploads/
+outputs/
+
+# ── 敏感配置（只提交 .env.example）──
+.env
+
+# ── 数据库文件 ──
+*.db
+alerts.db
+
+# ── 临时打包文件 ──
+*.zip
+pack_project.py
+pack_mini.py
+
+# ── IDE ──
+.vscode/
+.idea/
+*.swp

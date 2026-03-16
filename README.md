@@ -1,0 +1,112 @@
+# 车间安全智能监控系统
+
+基于 YOLOv8 + 电子围栏的工厂安全管控平台，支持实时安全帽/工服违规检测、烟火告警和历史记录查询。
+
+## 功能特性
+
+- 🎥 **实时视频监控**：MJPEG 流推送，低延迟
+- 🔷 **电子围栏**：Web 端拖拽绘制多边形禁区
+- ⛑️ **安全帽 & 工服检测**：YOLOv8 + 时序平滑，减少误报
+- 🔥 **烟火检测**：支持 CV 模式和轻量 ML 模型双模式
+- 📊 **数据大盘**：ECharts 可视化违规趋势
+- 📧 **邮件告警**：违规实时推送 QQ 邮箱
+- 🔐 **Token 鉴权**：登录后所有 API 均需 Bearer Token
+
+## 快速开始
+
+### 1. 克隆项目
+
+```bash
+git clone <repo_url>
+cd bishe
+```
+
+### 2. 安装依赖
+
+> **注意**：PyTorch + CUDA 需单独安装，请参考 [PyTorch 官网](https://pytorch.org/get-started/locally/)。
+
+```bash
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+pip install -r requirements.txt
+```
+
+### 3. 配置环境变量
+
+```bash
+cp .env.example .env
+# 编辑 .env 填写真实的 MySQL 密码、QQ 邮件授权码和 API Token
+```
+
+`.env` 关键字段说明：
+
+| 变量 | 说明 |
+|------|------|
+| `DB_HOST` / `DB_USER` / `DB_PASSWORD` | MySQL 连接信息 |
+| `EMAIL_SENDER` / `EMAIL_PASSWORD` | QQ 邮箱及 SMTP 授权码 |
+| `API_TOKEN` | 后端接口鉴权 Token（任意强随机字符串） |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | Web 登录账号密码 |
+
+### 4. 启动 MySQL
+
+确保本地 MySQL 服务正在运行，项目启动时会自动创建数据库和表。
+
+### 5. 下载模型权重
+
+```bash
+# 原始安全帽检测模型（YOLOv8n 标准版）
+# 将训练好的 best.pt 放到：
+# runs/detect/workshop_safety_model6/weights/best.pt
+
+# 烟火检测模型（可选）
+# 将 fire_smoke.pt 放到：
+# models/fire_smoke.pt
+```
+
+### 6. 运行
+
+```bash
+python app.py
+```
+
+浏览器访问 [http://localhost:8000](http://localhost:8000)，默认账号：`admin` / `admin123`（可在 `.env` 修改）。
+
+## 训练自定义模型
+
+```bash
+# 训练安全帽/工服改进模型（P2-CBAM）
+python train_improved.py
+
+# 训练烟火检测模型（FASDD 数据集）
+python train_fire.py
+```
+
+## 常见错误
+
+| 错误信息 | 解决方案 |
+|----------|----------|
+| `Access denied for user 'root'` | 检查 `.env` 中的 `DB_PASSWORD` 是否正确 |
+| `无法打开视频源: 0` | 确认摄像头已连接，或修改 `lifespan` 中的 `source=0` |
+| `401 Unauthorized` | Token 已过期，刷新页面重新登录 |
+| `ModuleNotFoundError: CBAM` | 使用改进模型时，`core/cbam.py` 必须存在 |
+
+## 项目结构
+
+```
+bishe/
+├── app.py                  # FastAPI 主入口
+├── .env                    # 本地环境配置（不提交）
+├── .env.example            # 环境变量模板
+├── requirements.txt        # Python 依赖
+├── train_improved.py       # 改进模型（P2-CBAM）训练脚本
+├── train_fire.py           # 烟火模型训练脚本
+├── core/
+│   ├── detector.py         # 视频检测主逻辑
+│   ├── alert_manager.py    # MySQL 告警管理
+│   ├── fire_detector.py    # 烟火检测器
+│   ├── notifier.py         # 邮件通知
+│   ├── temporal_smoother.py# 时序平滑模块
+│   └── cbam.py             # CBAM 注意力模块
+├── models/                 # 模型权重目录
+├── static/                 # 前端文件
+└── datasets/               # 训练数据集（不提交）
+```

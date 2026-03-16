@@ -1,0 +1,13 @@
+# 安全卫士 YOLOv8 自定义数据集配置文件
+# 将这个文件以及整理好的图片/txt放入 dataset_custom 文件夹
+
+path: D:/bishe/dataset_custom  # 数据集根目录
+train: train/images            # 相对于 path 的路径
+val: val/images                # 相对于 path 的路径
+
+# 类别定义 (建议的4分类标注方案)
+names:
+  0: helmet
+  1: no_helmet
+  2: uniform
+  3: no_uniform
