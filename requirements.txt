@@ -8,6 +8,7 @@ python-multipart
 pymysql
 python-dotenv
 openai
+redis
 cryptography
 huggingface_hub
 # torch + torchvision: 请从 https://pytorch.org 手动安装 CUDA 版本

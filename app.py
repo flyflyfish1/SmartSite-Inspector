@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request, UploadFile, File, Depends, HTTPException, 
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional
 from contextlib import asynccontextmanager
 import os, shutil, uuid, cv2, io, csv, threading, json
@@ -289,12 +289,47 @@ def export_alerts():
 # AI 助手：自然语言查询 + 自动报告生成
 # ─────────────────────────────────────────────
 from core.ai_assistant import natural_language_query, generate_report, stream_report_text, stream_query_events, save_ai_chat_log, get_ai_chat_logs, clear_ai_chat_logs, delete_ai_chat_log, save_ai_message, get_session_messages, get_sessions
+from core.redis_rag import redis_rag
+from core.mcp_client import mcp_client
+from core.agent_service import run_agent
 
 class AIQueryRequest(BaseModel):
     question: str
     session_id: str | None = None
 
 class AIReportRequest(BaseModel):
+    days: int = 7
+    session_id: str | None = None
+
+class RAGDocument(BaseModel):
+    id: str
+    text: str
+    metadata: dict = Field(default_factory=dict)
+
+class RAGIndexRequest(BaseModel):
+    docs: List[RAGDocument]
+
+class RAGSearchRequest(BaseModel):
+    query: str
+    top_k: int = 5
+
+class MCPCallRequest(BaseModel):
+    name: str
+    arguments: dict = Field(default_factory=dict)
+
+class AgentRunRequest(BaseModel):
+    task: str
+    session_id: str | None = None
+    use_rag: bool = True
+    use_sql: bool = True
+    mcp_tool: str | None = None
+    mcp_args: dict = Field(default_factory=dict)
+
+class AIEmailRequest(BaseModel):
+    subject: str
+    body: str
+
+class AIReportEmailRequest(BaseModel):
     days: int = 7
     session_id: str | None = None
 
@@ -377,6 +412,74 @@ def ai_report_stream(req: AIReportRequest):
             save_ai_chat_log("生成报告", full_text, "report", {"days": req.days}, mode="report")
         yield "data: [DONE]\n\n"
     return StreamingResponse(event_gen(), media_type="text/event-stream")
+
+@app.post("/api/ai/rag/index", dependencies=[Depends(require_token)])
+def ai_rag_index(req: RAGIndexRequest):
+    docs = [{"id": d.id, "text": d.text, "metadata": d.metadata} for d in req.docs]
+    result = redis_rag.upsert_documents(docs)
+    return {"status": "success", "data": result}
+
+@app.post("/api/ai/rag/search", dependencies=[Depends(require_token)])
+def ai_rag_search(req: RAGSearchRequest):
+    result = redis_rag.search(req.query, top_k=req.top_k)
+    return {"status": "success", "data": result}
+
+@app.get("/api/ai/mcp/tools", dependencies=[Depends(require_token)])
+def ai_mcp_tools():
+    result = mcp_client.list_tools()
+    return {"status": "success", "data": result}
+
+@app.post("/api/ai/mcp/call", dependencies=[Depends(require_token)])
+def ai_mcp_call(req: MCPCallRequest):
+    result = mcp_client.call_tool(req.name, req.arguments)
+    return {"status": "success", "data": result}
+
+@app.post("/api/ai/agent/run", dependencies=[Depends(require_token)])
+def ai_agent_run(req: AgentRunRequest):
+    result = run_agent(
+        task=req.task,
+        session_id=req.session_id,
+        use_rag=req.use_rag,
+        use_sql=req.use_sql,
+        mcp_tool=req.mcp_tool,
+        mcp_args=req.mcp_args,
+    )
+    return {"status": "success", "data": result}
+
+@app.post("/api/ai/email/send", dependencies=[Depends(require_token)])
+def ai_email_send(req: AIEmailRequest):
+    if not notifier.is_configured():
+        raise HTTPException(status_code=400, detail="邮箱未配置，无法发送")
+    subject = (req.subject or "").strip()[:200]
+    body = (req.body or "").strip()
+    if not subject or not body:
+        raise HTTPException(status_code=400, detail="邮件主题和内容不能为空")
+    notifier.send_text(subject, body)
+    return {"status": "success", "data": {"receiver": notifier.receiver_email, "subject": subject}}
+
+@app.post("/api/ai/report/email", dependencies=[Depends(require_token)])
+def ai_report_email(req: AIReportEmailRequest):
+    if not notifier.is_configured():
+        raise HTTPException(status_code=400, detail="邮箱未配置，无法发送")
+    result = generate_report(date_range_days=req.days)
+    if result.get("error"):
+        raise HTTPException(status_code=500, detail=result["error"])
+    report_text = str(result.get("report") or "").strip()
+    if not report_text:
+        raise HTTPException(status_code=500, detail="AI 报告为空，无法发送")
+    subject = f"[车间安全 AI] 最近{req.days}天安全分析报告"
+    notifier.send_text(subject, report_text)
+    if req.session_id:
+        save_ai_message(req.session_id, "user", "发送报告到邮箱")
+        save_ai_message(req.session_id, "assistant", report_text)
+    return {
+        "status": "success",
+        "data": {
+            "receiver": notifier.receiver_email,
+            "subject": subject,
+            "report": report_text,
+        },
+    }
 
 if __name__ == "__main__":
     import uvicorn
