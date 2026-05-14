@@ -1,0 +1,10 @@
+npm ERR! code ENOENT
+npm ERR! syscall lstat
+npm ERR! path C:\Program Files\nodejs
+npm ERR! errno -4058
+npm ERR! enoent ENOENT: no such file or directory, lstat 'C:\Program Files\nodejs'
+npm ERR! enoent This is related to npm not being able to find a file.
+npm ERR! enoent 
+
+npm ERR! A complete log of this run can be found in:
+npm ERR!     C:\Users\86178\AppData\Local\npm-cache\_logs\2026-05-11T13_38_49_722Z-debug-0.log

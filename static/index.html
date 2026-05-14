@@ -1,332 +1,341 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>车间安全管理系统</title>
-    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap"
-          rel="stylesheet">
-    <!-- 加载 ECharts 图表库 -->
+    <title>车间安全智能监管平台</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&family=Saira+Semi+Condensed:wght@500;700;800&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
     <link rel="stylesheet" href="/static/style.css">
 </head>
-
 <body>
-    <!-- 登录遮罩层 -->
-    <div id="login-overlay" class="login-wrapper active">
-        <div class="login-box glass-panel">
-            <h2>系统安全入口</h2>
-            <p>车间安全智能管理平台</p>
-            <div class="input-group">
-                <input type="text" id="login-user" placeholder="用户名 (admin)" autocomplete="off">
-            </div>
-            <div class="input-group">
-                <input type="password" id="login-pass" placeholder="密码 (admin123)">
-            </div>
-            <p id="login-error" class="error-msg"></p>
-            <button id="btn-login" class="btn btn-primary">验证登录</button>
+    <div id="login-overlay" class="login-shell active">
+        <div class="login-panel">
+            <div class="login-kicker">Workshop Safety Command</div>
+            <h1>车间安全智能监管平台</h1>
+            <p>集成实时检测、事件工单、规则引擎、设备治理与审计闭环。</p>
+            <input id="login-user" class="text-input" placeholder="用户名">
+            <input id="login-pass" class="text-input" placeholder="密码" type="password">
+            <div id="login-error" class="form-error"></div>
+            <button id="btn-login" class="btn btn-primary">进入控制台</button>
         </div>
     </div>
 
-    <!-- 主应用容器 -->
-    <div id="app-container" class="app-container hidden">
-        <!-- 侧边栏导航 -->
-        <nav class="sidebar glass-panel">
-            <div class="logo">
-                <span class="pulse-dot"></span>
-                <h2>Workshop Safety</h2>
-                <span class="badge">V2.0</span>
+    <div id="app-shell" class="app-shell hidden">
+        <aside class="sidebar">
+            <div class="brand">
+                <div class="brand-signal"></div>
+                <div>
+                    <div class="brand-title">Safety Grid</div>
+                    <div class="brand-sub">Industrial Supervision Suite</div>
+                </div>
             </div>
-            <ul class="nav-menu">
-                <li class="nav-item active" data-target="sec-dashboard">数据看板</li>
-                <li class="nav-item" data-target="sec-monitor">实时监控</li>
-                <li class="nav-item" data-target="sec-history">违规记录</li>
-                <li class="nav-item" data-target="sec-detect">离线检测</li>
-                <li class="nav-item" data-target="sec-ai">AI 助手</li>
-                <li class="nav-item" data-target="sec-settings">系统设置</li>
-            </ul>
+            <nav class="nav-list">
+                <button class="nav-item active" data-target="page-overview">指挥总览</button>
+                <button class="nav-item" data-target="page-monitor">实时监控</button>
+                <button class="nav-item" data-target="page-devices">设备中心</button>
+                <button class="nav-item" data-target="page-rules">规则引擎</button>
+                <button class="nav-item" data-target="page-incidents">事件处置</button>
+                <button class="nav-item" data-target="page-history">告警档案</button>
+                <button class="nav-item" data-target="page-detect">离线检测</button>
+                <button class="nav-item" data-target="page-ai">AI 分析</button>
+                <button class="nav-item" data-target="page-settings">系统设置</button>
+            </nav>
             <div class="sidebar-footer">
-                <button id="btn-logout" class="btn btn-secondary">退出登录</button>
+                <div class="sidebar-note">Platform Version 3.0</div>
+                <button id="btn-logout" class="btn btn-secondary btn-block">退出登录</button>
             </div>
-        </nav>
+        </aside>
 
-        <!-- 主内容区域 -->
-        <main class="content-area">
-
-            <!-- 页面：数据看板 -->
-            <section id="sec-dashboard" class="page-section active">
-                <header class="section-header">
-                    <h2>系统数据概览</h2>
-                    <p>违章事件实时统计 · 数据源自 MySQL</p>
-                </header>
-                <div class="kpi-grid">
-                    <div class="kpi-card glass-panel">
-                        <div class="kpi-label">今日告警</div>
-                        <div class="kpi-value" id="kpi-today">0</div>
-                        <div class="kpi-sub">实时更新</div>
-                    </div>
-                    <div class="kpi-card glass-panel">
-                        <div class="kpi-label">近7天总量</div>
-                        <div class="kpi-value" id="kpi-7d">0</div>
-                        <div class="kpi-sub">趋势统计</div>
-                    </div>
-                    <div class="kpi-card glass-panel">
-                        <div class="kpi-label">最高日峰值</div>
-                        <div class="kpi-value" id="kpi-peak">0</div>
-                        <div class="kpi-sub">近7天</div>
-                    </div>
-                    <div class="kpi-card glass-panel">
-                        <div class="kpi-label">主导类型</div>
-                        <div class="kpi-value kpi-text" id="kpi-top">-</div>
-                        <div class="kpi-sub">占比最高</div>
-                    </div>
-                </div>
-                <div class="dashboard-grid">
-                    <div class="chart-container glass-panel">
-                        <h3>违章类型分布</h3>
-                        <div id="chart-pie" class="echarts-box"></div>
-                    </div>
-                    <div class="chart-container glass-panel">
-                        <h3>近 7 天违章趋势</h3>
-                        <div id="chart-line" class="echarts-box"></div>
-                    </div>
-                </div>
-                <div class="dashboard-lower">
-                    <div class="panel-card glass-panel">
-                        <h3>最新告警</h3>
-                        <div id="dashboard-recent" class="recent-list">
-                            <div class="ai-history-empty">暂无记录</div>
-                        </div>
-                    </div>
-                    <div class="panel-card glass-panel">
-                        <h3>系统状态</h3>
-                        <div class="status-grid">
-                            <div class="status-item">
-                                <span class="status-dot ok"></span>
-                                <div>
-                                    <div class="status-title">摄像头</div>
-                                    <div class="status-sub">在线</div>
-                                </div>
-                            </div>
-                            <div class="status-item">
-                                <span class="status-dot ok"></span>
-                                <div>
-                                    <div class="status-title">数据库</div>
-                                    <div class="status-sub">正常</div>
-                                </div>
-                            </div>
-                            <div class="status-item">
-                                <span class="status-dot warn"></span>
-                                <div>
-                                    <div class="status-title">AI 服务</div>
-                                    <div class="status-sub">待命中</div>
-                                </div>
-                            </div>
-                            <div class="status-item">
-                                <span class="status-dot ok"></span>
-                                <div>
-                                    <div class="status-title">邮件推送</div>
-                                    <div class="status-sub">已配置</div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="status-note">状态展示为前端占位，可接入实时健康检查接口。</div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- 页面：实时监控 -->
-            <section id="sec-monitor" class="page-section">
-                <header class="section-header">
-                    <h2>实时追踪监控</h2>
-                    <p>ByteTrack 多目标追踪运行中 · 电子围栏告警启用</p>
-                </header>
-                <div class="monitor-wrapper">
-                    <!-- 左侧：摄像头画面 -->
-                    <div class="video-container glass-panel">
-                        <img id="video-feed" src="/video_feed" alt="视频流" draggable="false">
-                        <canvas id="interaction-canvas"></canvas>
-
-                        <div class="overlay-ui">
-                            <div class="control-panel">
-                                <h3>电子围栏划定</h3>
-                                <p class="hint">在画面上依次点击，绘制禁区多边形范围。</p>
-                                <div class="btn-group">
-                                    <button id="btn-clear" class="btn btn-secondary">清除区域</button>
-                                    <button id="btn-save" class="btn btn-primary">部署围栏</button>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- 右侧：实时警报流 -->
-                    <div class="alerts-sidebar glass-panel">
-                        <h3>实时警报日志 <span class="badge" id="live-alert-count">0</span></h3>
-                        <div class="alerts-list" id="alerts-list">
-                            <div class="loading-text">正在监控实时画面...</div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- 页面：违规记录 -->
-            <section id="sec-history" class="page-section">
-                <header class="section-header"
-                    style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:0.5rem;">
+        <main class="main-shell">
+            <section id="page-overview" class="page active">
+                <div class="page-head">
                     <div>
-                        <h2>历史违规取证 <span id="history-total-badge"
-                                style="font-size:0.85rem;color:#64748b;font-weight:500;"></span></h2>
-                        <p>从 MySQL 数据库加载的持久化违规抓拍记录</p>
+                        <div class="page-kicker">Command Dashboard</div>
+                        <h2>平台级安全监管总览</h2>
+                        <p>围绕设备、规则、事件、审计四条主线组织业务闭环。</p>
                     </div>
-                    <a href="/api/export-alerts" download="violations_export.csv" class="btn btn-secondary"
-                        style="text-decoration:none;">导出 CSV</a>
-                </header>
-                <div class="history-grid glass-panel" id="history-grid">
-                    <!-- 由 JS 动态生成 -->
+                    <button id="btn-refresh-overview" class="btn btn-secondary">刷新总览</button>
+                </div>
+
+                <div id="overview-kpis" class="kpi-grid"></div>
+
+                <div class="hero-grid">
+                    <div class="panel span-7">
+                        <div class="panel-title">告警趋势与类型分布</div>
+                        <div class="chart-grid">
+                            <div id="chart-trend" class="chart-box"></div>
+                            <div id="chart-types" class="chart-box"></div>
+                        </div>
+                    </div>
+                    <div class="panel span-5">
+                        <div class="panel-title">平台健康检查</div>
+                        <div id="health-grid" class="health-grid"></div>
+                    </div>
+                </div>
+
+                <div class="hero-grid lower-grid">
+                    <div class="panel span-4">
+                        <div class="panel-title">高风险区域</div>
+                        <div id="risk-zone-list" class="metric-list"></div>
+                    </div>
+                    <div class="panel span-4">
+                        <div class="panel-title">高风险设备</div>
+                        <div id="top-device-list" class="metric-list"></div>
+                    </div>
+                    <div class="panel span-4">
+                        <div class="panel-title">事件状态分布</div>
+                        <div id="incident-status-list" class="metric-list"></div>
+                    </div>
                 </div>
             </section>
 
-            <!-- 页面：离线检测 -->
-            <section id="sec-detect" class="page-section">
-                <header class="section-header">
-                    <h2>离线文件检测</h2>
-                    <p>上传本地图片或视频，AI 自动标注边界框后输出结果</p>
-                </header>
-                <div class="detect-layout">
-                    <!-- 上传区域 -->
-                    <div class="upload-zone glass-panel" id="upload-zone">
-                        <div class="upload-icon">📁</div>
-                        <p class="upload-hint">点击选择或拖拽图片/视频到此处</p>
-                        <p class="upload-hint" style="font-size:0.8rem;color:#94a3b8">支持 JPG / PNG / MP4 / AVI</p>
-                        <input type="file" id="file-input" accept="image/*,video/*" style="display:none">
-                        <button class="btn btn-primary" id="btn-select-file" style="margin-top:1rem">选择文件</button>
+            <section id="page-monitor" class="page">
+                <div class="page-head">
+                    <div>
+                        <div class="page-kicker">Live Supervision</div>
+                        <h2>实时监控与电子围栏</h2>
+                        <p>支持视频流监控、手工围栏配置与告警联动。</p>
                     </div>
-
-                    <!-- 状态 & 结果区域 -->
-                    <div class="detect-result glass-panel">
-                        <div id="detect-status" class="detect-idle">
-                            <span class="detect-status-icon">⏳</span>
-                            <p>等待上传文件...</p>
+                </div>
+                <div class="monitor-grid">
+                    <div class="panel monitor-panel">
+                        <img id="video-feed" alt="live monitor feed">
+                        <canvas id="interaction-canvas"></canvas>
+                        <div class="floating-tools">
+                            <div class="tool-card">
+                                <div class="tool-title">围栏部署</div>
+                                <div class="tool-text">在画面中点击绘制多边形禁区。</div>
+                                <div class="tool-actions">
+                                    <button id="btn-clear" class="btn btn-secondary">清除</button>
+                                    <button id="btn-save" class="btn btn-primary">保存围栏</button>
+                                </div>
+                            </div>
                         </div>
-                        <div id="detect-output" style="display:none;">
-                            <div class="detect-info" id="detect-info"></div>
-                            <!-- 图片结果 -->
-                            <img id="result-image" style="display:none;max-width:100%;border-radius:8px;" alt="检测结果">
-                            <!-- 视频结果 -->
-                            <video id="result-video" controls style="display:none;width:100%;border-radius:8px;">
+                    </div>
+                    <div class="panel side-feed">
+                        <div class="panel-title">实时告警流</div>
+                        <div id="live-alerts" class="feed-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="page-devices" class="page">
+                <div class="page-head">
+                    <div>
+                        <div class="page-kicker">Device Center</div>
+                        <h2>摄像头与边缘设备台账</h2>
+                        <p>维护设备接入、状态、区域归属和风险评分。</p>
+                    </div>
+                </div>
+                <div class="split-layout">
+                    <div class="panel form-panel">
+                        <div class="panel-title">新增设备</div>
+                        <div class="form-grid">
+                            <input id="device-code" class="text-input" placeholder="设备编号 CAM-05">
+                            <input id="device-name" class="text-input" placeholder="设备名称">
+                            <input id="device-source" class="text-input" placeholder="真实视频源，例如 RTSP / RTMP / HTTP / 0">
+                            <input id="device-location" class="text-input" placeholder="安装位置">
+                            <input id="device-zone" class="text-input" placeholder="区域名称">
+                            <input id="device-group" class="text-input" placeholder="设备分组">
+                            <input id="device-risk" class="text-input" placeholder="风险分数 0-100">
+                            <textarea id="device-notes" class="text-area" placeholder="设备备注"></textarea>
+                        </div>
+                        <button id="btn-add-device" class="btn btn-primary">写入设备台账</button>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">设备列表</div>
+                        <div id="devices-table" class="table-shell"></div>
+                    </div>
+                </div>
+                <div class="split-layout device-runtime-layout">
+                    <div class="panel">
+                        <div class="panel-title">澶氳矾杩愯鎬佷笌棰勮</div>
+                        <div id="device-runtime-summary" class="metric-list"></div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">褰撳墠棰勮</div>
+                        <div id="device-preview-meta" class="feed-meta">选择一台已启动的真实设备后，在这里预览独立视频流</div>
+                        <div class="device-preview-frame">
+                            <img id="device-preview-feed" alt="device preview">
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="page-rules" class="page">
+                <div class="page-head">
+                    <div>
+                        <div class="page-kicker">Rule Engine</div>
+                        <h2>规则引擎与组合告警策略</h2>
+                        <p>支持规则优先级、区域、生效摄像头、命中次数和启停控制。</p>
+                    </div>
+                </div>
+                <div class="split-layout">
+                    <div class="panel form-panel">
+                        <div class="panel-title">新增规则</div>
+                        <div class="form-grid">
+                            <input id="rule-code" class="text-input" placeholder="规则编号 RULE-005">
+                            <input id="rule-name" class="text-input" placeholder="规则名称">
+                            <input id="rule-category" class="text-input" placeholder="类别 ppe/fire/smoke">
+                            <input id="rule-severity" class="text-input" placeholder="等级 high/critical">
+                            <input id="rule-scope" class="text-input" placeholder="摄像头范围 CAM-01,CAM-02">
+                            <input id="rule-zone" class="text-input" placeholder="区域名称">
+                            <input id="rule-dwell" class="text-input" placeholder="持续秒数">
+                            <input id="rule-priority" class="text-input" placeholder="优先级 1-100">
+                            <textarea id="rule-summary" class="text-area" placeholder="规则条件说明"></textarea>
+                        </div>
+                        <button id="btn-add-rule" class="btn btn-primary">写入规则库</button>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">规则列表</div>
+                        <div id="rules-table" class="table-shell"></div>
+                    </div>
+                </div>
+            </section>
+
+            <section id="page-incidents" class="page">
+                <div class="page-head">
+                    <div>
+                        <div class="page-kicker">Incident Workflow</div>
+                        <h2>事件工单与处置闭环</h2>
+                        <p>将检测告警自动升级为事件工单，支持认领、整改、关闭和记录处理意见。</p>
+                    </div>
+                </div>
+                <div class="panel">
+                    <div class="panel-title">事件工单列表</div>
+                    <div id="incidents-table" class="table-shell"></div>
+                </div>
+            </section>
+
+            <section id="page-history" class="page">
+                <div class="page-head">
+                    <div>
+                        <div class="page-kicker">Evidence Archive</div>
+                        <h2>告警档案与抓拍留痕</h2>
+                        <p>展示历史告警、截图和基本上下文信息。</p>
+                    </div>
+                    <a href="/api/export-alerts" class="btn btn-secondary">导出 CSV</a>
+                </div>
+                <div id="history-table" class="panel table-shell"></div>
+            </section>
+
+            <section id="page-detect" class="page">
+                <div class="page-head">
+                    <div>
+                        <div class="page-kicker">Offline Inference</div>
+                        <h2>离线文件检测</h2>
+                        <p>上传图片或视频，输出带标注的检测结果文件。</p>
+                    </div>
+                </div>
+                <div class="split-layout">
+                    <div id="upload-zone" class="panel upload-zone">
+                        <div class="upload-mark">AI</div>
+                        <div class="upload-title">拖拽或选择图片 / 视频</div>
+                        <div class="upload-sub">支持 JPG、PNG、MP4、AVI 等常见格式</div>
+                        <input id="file-input" type="file" accept="image/*,video/*" hidden>
+                        <button id="btn-select-file" class="btn btn-primary">选择文件</button>
+                    </div>
+                    <div class="panel detect-output-panel">
+                        <div id="detect-status" class="detect-status">等待上传文件</div>
+                        <div id="detect-output" class="hidden">
+                            <div id="detect-info" class="detect-info"></div>
+                            <img id="result-image" class="result-image hidden" alt="检测结果">
+                            <video id="result-video" class="result-video hidden" controls>
                                 <source id="result-video-src" src="" type="video/mp4">
                             </video>
-                            <a id="btn-download" class="btn btn-primary" download
-                                style="display:inline-block;margin-top:1rem;text-decoration:none;">下载结果文件</a>
+                            <a id="btn-download" class="btn btn-primary" download>下载结果文件</a>
                         </div>
                     </div>
                 </div>
             </section>
 
-            <!-- 页面：系统设置 -->
-            <section id="sec-settings" class="page-section">
-                <header class="section-header">
-                    <h2>系统参数配置</h2>
-                    <p>配置自动化边缘推送通知与 AI 识别参数</p>
-                </header>
-
-                <!-- 模型切换卡片 -->
-                <div class="settings-form glass-panel" style="margin-bottom:1.5rem;">
-                    <h3 style="margin-bottom:1rem;color:var(--primary-color);">AI 检测模型切换</h3>
-                    <div id="model-list" style="display:flex;flex-direction:column;gap:0.8rem;margin-bottom:1rem;">
-                        <!-- 由 JS 动态生成 -->
-                        <div style="color:#64748b;font-family:var(--font-mono);">正在加载模型列表...</div>
+            <section id="page-ai" class="page">
+                <div class="page-head">
+                    <div>
+                        <div class="page-kicker">AI Analyst</div>
+                        <h2>AI 分析与自动报告</h2>
+                        <p>支持自然语言查询和基于统计数据的自动安全报告。</p>
                     </div>
-                    <button id="btn-switch-model" class="btn btn-primary">切换模型（重载摄像头）</button>
-                    <p id="switch-model-msg" class="success-msg"></p>
                 </div>
-
-                <!-- 通知与参数配置 -->
-                <div class="settings-form glass-panel">
-                    <div class="form-group">
-                        <label>SMTP 邮件推送地址</label>
-                        <input type="email" id="setting-email" placeholder="admin@example.com">
-                        <p class="hint">该邮箱将收到违章抓拍截图附件推送。</p>
+                <div class="split-layout">
+                    <div class="panel">
+                        <div class="panel-title">快速提问</div>
+                        <div class="chip-row">
+                            <button class="chip" data-q="最近7天哪类违规最多？">7天违规排行</button>
+                            <button class="chip" data-q="显示最新10条告警记录">最新10条</button>
+                            <button class="chip" data-q="统计各类型违规数量">类型统计</button>
+                            <button class="chip" data-q="最近7天每天的违规数量趋势">7天趋势</button>
+                        </div>
+                        <textarea id="ai-input" class="text-area tall" placeholder="输入查询问题，例如：本周最危险的区域是什么？"></textarea>
+                        <div class="row-actions">
+                        <button id="btn-ai-ask" class="btn btn-primary">发送问题</button>
+                        <button id="btn-ai-report" class="btn btn-secondary">生成 7 天报告</button>
+                        <button id="btn-ai-report-wecom" class="btn btn-secondary">报告发企业微信</button>
                     </div>
-                    <div class="form-group">
-                        <label>AI 识别置信度阈值</label>
-                        <input type="range" id="setting-conf" min="0.1" max="0.9" step="0.1" value="0.3">
-                        <span id="setting-conf-val">0.3</span>
-                    </div>
-                    <button id="btn-save-settings" class="btn btn-primary">保存配置</button>
-                    <p id="settings-msg" class="success-msg"></p>
                 </div>
-            </section>
-
-            <!-- 页面：AI 助手（聊天样式） -->
-            <section id="sec-ai" class="page-section ai-chat-section">
-                <!-- 顶栏 -->
-                <header class="section-header" style="margin-bottom:0;padding-bottom:1rem;flex-shrink:0">
-                    <h2>AI 智能助手</h2>
-                    <p>自然语言查询违规数据 · 一键生成安全分析报告</p>
-                </header>
-
-                <div class="ai-layout">
-                    <!-- 左侧对话栏 -->
-                    <aside class="ai-side glass-panel">
-                        <div class="ai-side-header">
-                            <div class="ai-side-title">最近对话</div>
-                            <div style="display:flex;gap:0.5rem;">
-                                <button id="btn-ai-new" class="btn btn-secondary">新对话</button>
-                                <button id="btn-ai-clear" class="btn btn-secondary">清空</button>
-                            </div>
-                        </div>
-                        <div id="ai-history-list" class="ai-history-list vertical">
-                            <div class="ai-history-empty">暂无记录</div>
-                        </div>
-                    </aside>
-
-                    <!-- 右侧聊天区 -->
-                    <div class="ai-main">
-                        <!-- 消息区 -->
-                        <div id="ai-chat-messages" class="ai-chat-messages glass-panel">
-                            <!-- 欢迎消息 -->
-                            <div class="chat-msg ai-msg">
-                                <div class="chat-avatar">🤖</div>
-                                <div class="chat-bubble">
-                                    <p>你好！我是车间安全 AI 助手。</p>
-                                    <p style="margin-top:0.4rem">你可以问我：</p>
-                                    <ul style="margin:0.4rem 0 0 1rem;line-height:1.8">
-                                        <li>最近 7 天哪类违规最多？</li>
-                                        <li>今天/本周有多少告警？</li>
-                                        <li>显示最新 10 条违规记录</li>
-                                        <li>发送 “生成报告” 可生成安全分析报告</li>
-                                    </ul>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- 快捷问题 -->
-                        <div class="ai-quick-chips glass-panel">
-                            <button class="ai-quick-btn" data-q="最近7天哪类违规最多？">📊 7天违规排行</button>
-                            <button class="ai-quick-btn" data-q="显示最新10条告警记录">📋 最新10条</button>
-                            <button class="ai-quick-btn" data-q="最近7天每天的违规数量趋势">📈 7天趋势</button>
-                            <button class="ai-quick-btn" data-q="统计各类型违规数量">🔢 类型统计</button>
-                            <button class="ai-quick-btn" data-q="生成报告" id="btn-quick-report">✨ 生成报告</button>
-                            <button class="ai-quick-btn" id="btn-quick-report-email">✉️ 报告发邮箱</button>
-                        </div>
-
-                        <!-- 输入框区 -->
-                        <div class="ai-input-bar glass-panel">
-                            <input id="ai-chat-input" type="text"
-                                   placeholder="输入问题，按 Enter 或点击发送…"
-                                   autocomplete="off">
-                            <button id="btn-ai-send">发送</button>
-                        </div>
+                    <div class="panel">
+                        <div class="panel-title">AI 输出结果</div>
+                        <div id="ai-output" class="ai-output">等待请求...</div>
                     </div>
                 </div>
             </section>
 
+            <section id="page-settings" class="page">
+                <div class="page-head">
+                    <div>
+                        <div class="page-kicker">Ops Settings</div>
+                        <h2>系统参数与审计追踪</h2>
+                        <p>维护模型切换、阈值配置、通知邮箱，并查看平台操作留痕。</p>
+                    </div>
+                </div>
+                <div class="split-layout">
+                    <div class="panel form-panel">
+                        <div class="panel-title">运行参数</div>
+                        <div id="model-list" class="stack-list"></div>
+                        <button id="btn-switch-model" class="btn btn-secondary">切换检测模型</button>
+                        <input id="setting-email" class="text-input" placeholder="通知邮箱">
+                        <input id="setting-wecom-corp-id" class="text-input" placeholder="企业微信 CorpID">
+                        <input id="setting-wecom-agent-id" class="text-input" placeholder="企业微信 AgentID">
+                        <input id="setting-wecom-app-secret" class="text-input" placeholder="企业微信应用 Secret">
+                        <input id="setting-wecom-touser" class="text-input" placeholder="企业微信接收人 UserID">
+                        <input id="setting-wecom-callback-token" class="text-input" placeholder="企业微信回调 Token">
+                        <input id="setting-wecom-callback-aes-key" class="text-input" placeholder="企业微信回调 EncodingAESKey">
+                        <input id="setting-wecom-webhook" class="text-input" placeholder="企业微信机器人 Webhook">
+                        <input id="setting-wecom-mentions" class="text-input" placeholder="提醒手机号，多个用逗号分隔">
+                        <label class="check-row">
+                            <input id="setting-report-enabled" type="checkbox">
+                            <span>姣忔棩瀹氭椂鎺ㄩ€丄I 鎶ュ憡鍒颁紒涓氬井淇?/span>
+                        </label>
+                        <div class="range-row">
+                            <label for="setting-report-time">鎺ㄩ€佹椂闂?/label>
+                            <input id="setting-report-time" class="text-input" type="time" value="09:00">
+                        </div>
+                        <div class="range-row">
+                            <label for="setting-report-days">鎶ュ憡鏁版嵁鑼冨洿锛堝ぉ锛?/label>
+                            <input id="setting-report-days" class="text-input" type="number" min="1" max="30" value="1">
+                        </div>
+                        <input id="setting-callback-url" class="text-input" placeholder="浼佷笟寰俊鍥炶皟鍦板潃" readonly>
+                        <div class="range-row">
+                            <label for="setting-conf">置信度阈值</label>
+                            <input id="setting-conf" type="range" min="0.1" max="0.9" step="0.1" value="0.3">
+                            <span id="setting-conf-val">0.3</span>
+                        </div>
+                        <button id="btn-wecom-test" class="btn btn-secondary">发送企业微信测试消息</button>
+                        <button id="btn-save-settings" class="btn btn-primary">保存系统设置</button>
+                        <div id="settings-msg" class="form-ok"></div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">最近审计日志</div>
+                        <div id="audit-table" class="table-shell"></div>
+                    </div>
+                </div>
+            </section>
         </main>
     </div>
 
     <script src="/static/main.js"></script>
 </body>
-
 </html>
