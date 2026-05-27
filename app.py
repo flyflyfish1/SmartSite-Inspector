@@ -1,11 +1,12 @@
 ﻿from fastapi import FastAPI, Request, UploadFile, File, Depends, HTTPException, Header
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from typing import List, Optional
 from contextlib import asynccontextmanager
-import os, shutil, uuid, cv2, io, csv, threading, json
+import os, secrets, shutil, time, uuid, cv2, io, csv, threading, json
 from dotenv import load_dotenv, set_key
 load_dotenv()
 
@@ -28,19 +29,115 @@ from core.wecom_auto_reply import dispatch_wecom_auto_reply
 from core.report_scheduler import daily_report_scheduler
 from core.incident_scheduler import incident_escalation_scheduler
 
-# 鈹€鈹€ 浠?.env 璇诲彇 Token 鍜岀鐞嗗憳璐﹀彿 鈹€鈹€
-API_TOKEN      = os.getenv("API_TOKEN", "workshop_safety_admin_token_2026")
-ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
-ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
+# Read credentials from .env. Development keeps safe defaults; production fails fast.
+APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
+DEFAULT_API_TOKEN = "workshop_safety_admin_token_2026"
+DEFAULT_ADMIN_PASSWORD = "admin123"
+API_TOKEN = os.getenv("API_TOKEN", DEFAULT_API_TOKEN).strip()
+ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin").strip()
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", DEFAULT_ADMIN_PASSWORD).strip()
 WECOM_CALLBACK_TOKEN = os.getenv("WECOM_CALLBACK_TOKEN", "")
 WECOM_CALLBACK_AES_KEY = os.getenv("WECOM_CALLBACK_AES_KEY", "")
+MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "200"))
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+MAX_VIDEO_FRAMES = int(os.getenv("MAX_VIDEO_FRAMES", "3000"))
+LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
+LOGIN_WINDOW_SECONDS = int(os.getenv("LOGIN_WINDOW_SECONDS", "300"))
+ALLOWED_ORIGINS = [
+    item.strip()
+    for item in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if item.strip()
+]
+
+
+def _is_insecure_value(value: str, insecure_values: set[str]) -> bool:
+    normalized = (value or "").strip()
+    return not normalized or normalized in insecure_values
+
+
+def _validate_startup_config():
+    if APP_ENV not in {"production", "prod"}:
+        return
+    problems = []
+    if _is_insecure_value(API_TOKEN, {DEFAULT_API_TOKEN, "change_me_to_a_strong_random_string"}):
+        problems.append("API_TOKEN must be a strong random value")
+    if _is_insecure_value(ADMIN_PASSWORD, {DEFAULT_ADMIN_PASSWORD, "admin", "password"}):
+        problems.append("ADMIN_PASSWORD must be changed")
+    if problems:
+        raise RuntimeError("Invalid production configuration: " + "; ".join(problems))
+
+
+_validate_startup_config()
 
 _detector_lock = threading.Lock()
+_login_attempts: dict[str, list[float]] = {}
+_login_attempt_lock = threading.Lock()
 
-def require_token(authorization: Optional[str] = Header(None)):
-    """API 閴存潈锛氭墍鏈?/api/* 璺敱閮介渶瑕?Authorization: Bearer <token>"""
-    if authorization != f"Bearer {API_TOKEN}":
-        raise HTTPException(status_code=401, detail="鏈巿鏉冿細璇峰厛鐧诲綍")
+def _extract_access_token(request: Request, authorization: Optional[str]) -> str:
+    if authorization:
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() == "bearer" and token:
+            return token.strip()
+    return request.query_params.get("access_token", "").strip()
+
+
+def require_token(request: Request, authorization: Optional[str] = Header(None)):
+    """Require a valid API token from a Bearer header or same-origin media query string."""
+    token = _extract_access_token(request, authorization)
+    if not token or not secrets.compare_digest(token, API_TOKEN):
+        raise HTTPException(status_code=401, detail="未授权：请先登录")
+
+
+def _login_identifier(request: Request, username: str) -> str:
+    forwarded_for = request.headers.get("x-forwarded-for", "")
+    client_ip = forwarded_for.split(",", 1)[0].strip() if forwarded_for else ""
+    if not client_ip and request.client:
+        client_ip = request.client.host or "unknown"
+    return f"{client_ip or 'unknown'}:{(username or '').strip().lower()}"
+
+
+def _get_login_rate_state(identifier: str) -> dict:
+    now = time.time()
+    with _login_attempt_lock:
+        failures = [
+            failed_at
+            for failed_at in _login_attempts.get(identifier, [])
+            if now - failed_at < LOGIN_WINDOW_SECONDS
+        ]
+        _login_attempts[identifier] = failures
+        retry_after = 0
+        if len(failures) >= LOGIN_MAX_ATTEMPTS and failures:
+            retry_after = max(1, int(LOGIN_WINDOW_SECONDS - (now - failures[0])))
+        return {
+            "blocked": retry_after > 0,
+            "retry_after": retry_after,
+            "remaining_attempts": max(0, LOGIN_MAX_ATTEMPTS - len(failures)),
+        }
+
+
+def _record_login_failure(identifier: str) -> dict:
+    now = time.time()
+    with _login_attempt_lock:
+        failures = [
+            failed_at
+            for failed_at in _login_attempts.get(identifier, [])
+            if now - failed_at < LOGIN_WINDOW_SECONDS
+        ]
+        failures.append(now)
+        _login_attempts[identifier] = failures
+    return _get_login_rate_state(identifier)
+
+
+def _clear_login_failures(identifier: str):
+    with _login_attempt_lock:
+        _login_attempts.pop(identifier, None)
+
+
+def _constant_time_equal(left: str, right: str) -> bool:
+    return secrets.compare_digest(
+        (left or "").encode("utf-8"),
+        (right or "").encode("utf-8"),
+    )
 
 # 鈹€鈹€ lifespan 鏇夸唬宸插純鐢ㄧ殑 on_event 鈹€鈹€
 @asynccontextmanager
@@ -64,6 +161,26 @@ async def lifespan(app_: FastAPI):
 
 app = FastAPI(title="Workshop Safety API", lifespan=lifespan)
 
+if ALLOWED_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=ALLOWED_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
+
 # Mount static folders
 os.makedirs("static", exist_ok=True)
 os.makedirs("alerts", exist_ok=True)
@@ -71,8 +188,6 @@ os.makedirs("uploads", exist_ok=True)
 os.makedirs("outputs", exist_ok=True)
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
-app.mount("/alerts", StaticFiles(directory="alerts"), name="alerts")
-app.mount("/outputs", StaticFiles(directory="outputs"), name="outputs")
 
 templates = Jinja2Templates(directory="static")
 
@@ -91,15 +206,15 @@ class PolygonRequest(BaseModel):
 
 
 class DeviceCreateRequest(BaseModel):
-    device_code: str
-    name: str
-    source: str
-    location: str = ""
-    zone_name: str = ""
-    device_group: str = "production"
+    device_code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=128)
+    source: str = Field(min_length=1, max_length=255)
+    location: str = Field(default="", max_length=128)
+    zone_name: str = Field(default="", max_length=128)
+    device_group: str = Field(default="production", max_length=64)
     status: str = "offline"
     enabled: bool = True
-    risk_score: int = 20
+    risk_score: int = Field(default=20, ge=0, le=100)
     notes: str = ""
 
 
@@ -120,16 +235,25 @@ class DeviceRuntimeStartRequest(BaseModel):
     restart: bool = False
 
 
+class DeviceProbeRequest(BaseModel):
+    read_frame: bool = True
+
+
+class VideoSourceProbeRequest(BaseModel):
+    source: str = Field(min_length=1, max_length=255)
+    read_frame: bool = True
+
+
 class RuleCreateRequest(BaseModel):
-    rule_code: str
-    name: str
-    category: str = "ppe"
-    severity: str = "medium"
-    condition_summary: str
-    camera_scope: str = "all"
-    zone_name: str = ""
-    dwell_seconds: int = 0
-    priority: int = 50
+    rule_code: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=128)
+    category: str = Field(default="ppe", max_length=64)
+    severity: str = Field(default="medium", max_length=32)
+    condition_summary: str = Field(min_length=1, max_length=255)
+    camera_scope: str = Field(default="all", max_length=128)
+    zone_name: str = Field(default="", max_length=128)
+    dwell_seconds: int = Field(default=0, ge=0)
+    priority: int = Field(default=50, ge=1, le=100)
     enabled: bool = True
     hit_count: int = 0
 
@@ -332,22 +456,69 @@ def favicon():
     from fastapi.responses import Response
     return Response(status_code=204)
 
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    return {
+        "status": "ok",
+        "service": "workshop-safety",
+        "environment": APP_ENV,
+    }
+
+
+@app.get("/readyz", include_in_schema=False)
+def readyz():
+    health = alert_manager.get_health_summary()
+    model_path = _current_model_path()
+    checks = {
+        "database": health.get("database"),
+        "model": "ok" if os.path.exists(model_path) else "missing",
+        "model_path": model_path,
+    }
+    ready = checks["database"] == "ok" and checks["model"] == "ok"
+    if not ready:
+        raise HTTPException(status_code=503, detail={"status": "not_ready", "checks": checks})
+    return {"status": "ready", "checks": checks}
+
+
+def _serve_protected_runtime_file(base_dir: str, file_path: str) -> FileResponse:
+    base_abs = os.path.abspath(base_dir)
+    target_abs = os.path.abspath(os.path.join(base_abs, file_path))
+    try:
+        if os.path.commonpath([base_abs, target_abs]) != base_abs:
+            raise ValueError("path escapes base directory")
+    except ValueError:
+        raise HTTPException(status_code=404, detail="file not found")
+    if not os.path.isfile(target_abs):
+        raise HTTPException(status_code=404, detail="file not found")
+    return FileResponse(target_abs)
+
+
+@app.get("/alerts/{file_path:path}")
+def serve_alert_file(file_path: str, deps=Depends(require_token)):
+    return _serve_protected_runtime_file("alerts", file_path)
+
+
+@app.get("/outputs/{file_path:path}")
+def serve_output_file(file_path: str, deps=Depends(require_token)):
+    return _serve_protected_runtime_file("outputs", file_path)
+
 @app.get("/wecom/callback")
 def wecom_callback_verify(msg_signature: str, timestamp: str, nonce: str, echostr: str):
     if not wecom_crypto:
-        raise HTTPException(status_code=400, detail="浼佷笟寰俊鍥炶皟鏈厤缃?Token / EncodingAESKey / CorpID")
+        raise HTTPException(status_code=400, detail="企业微信回调未配置 Token / EncodingAESKey / CorpID")
     if not wecom_crypto.verify_signature(msg_signature, timestamp, nonce, echostr):
-        raise HTTPException(status_code=401, detail="浼佷笟寰俊鍥炶皟绛惧悕鏍￠獙澶辫触")
+        raise HTTPException(status_code=401, detail="企业微信回调签名校验失败")
     try:
         plain_echo = wecom_crypto.decrypt_echo(echostr)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"浼佷笟寰俊鍥炶皟瑙ｅ瘑澶辫触: {exc}")
+        raise HTTPException(status_code=400, detail=f"企业微信回调解密失败: {exc}")
     return PlainTextResponse(plain_echo)
 
 @app.post("/wecom/callback")
 async def wecom_callback_receive(request: Request, msg_signature: str, timestamp: str, nonce: str):
     if not wecom_crypto:
-        raise HTTPException(status_code=400, detail="浼佷笟寰俊鍥炶皟鏈厤缃?Token / EncodingAESKey / CorpID")
+        raise HTTPException(status_code=400, detail="企业微信回调未配置 Token / EncodingAESKey / CorpID")
     body = await request.body()
     if not body:
         return PlainTextResponse("success")
@@ -356,9 +527,9 @@ async def wecom_callback_receive(request: Request, msg_signature: str, timestamp
         root = ET.fromstring(body.decode("utf-8"))
         encrypt_text = root.findtext("Encrypt", default="")
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"浼佷笟寰俊鍥炶皟瑙ｆ瀽澶辫触: {exc}")
+        raise HTTPException(status_code=400, detail=f"企业微信回调解析失败: {exc}")
     if not wecom_crypto.verify_signature(msg_signature, timestamp, nonce, encrypt_text):
-        raise HTTPException(status_code=401, detail="浼佷笟寰俊鍥炶皟绛惧悕鏍￠獙澶辫触")
+        raise HTTPException(status_code=401, detail="企业微信回调签名校验失败")
     try:
         message_root = wecom_crypto.parse_incoming_xml(body)
         msg_type = message_root.findtext("MsgType", default="")
@@ -367,13 +538,13 @@ async def wecom_callback_receive(request: Request, msg_signature: str, timestamp
         print(f"[WeCom callback] msg_type={msg_type} event={event} from={from_user}")
         dispatch_wecom_auto_reply(message_root)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"浼佷笟寰俊鍥炶皟瑙ｅ瘑澶辫触: {exc}")
+        raise HTTPException(status_code=400, detail=f"企业微信回调解密失败: {exc}")
     return PlainTextResponse("success")
 
 @app.get("/video_feed")
-def video_feed():
-    # 娉ㄦ剰锛歩mg 鏍囩鏃犳硶鍙戦€佽嚜瀹氫箟璇锋眰澶达紝姝ゆ帴鍙ｄ笉鍋?Token 閴存潈
-    # 瀹夊叏鎬т緷璧栵細浠呭湪宸茬櫥褰曢〉闈㈠唴鍛堢幇涓斾笉鏆撮湶鏁忔劅鏁版嵁
+def video_feed(request: Request, deps=Depends(require_token)):
+    # Browser image tags cannot set Authorization headers, so the frontend passes
+    # the logged-in token as a same-origin query string for protected media streams.
     active_detector = _get_primary_detector()
     if not active_detector:
         raise HTTPException(status_code=404, detail="no running device; start a real video source in device center first")
@@ -450,6 +621,103 @@ def get_platform_device_runtimes(deps=Depends(require_token)):
     return {"status": "success", "data": merged}
 
 
+def _normalize_video_source(source: str):
+    return int(source) if str(source).isdigit() else source
+
+
+def _current_conf_threshold() -> float:
+    try:
+        value = float(os.getenv("DETECTOR_CONF_THRESHOLD", "0.3"))
+    except ValueError:
+        value = 0.3
+    return max(0.01, min(value, 0.99))
+
+
+def _probe_video_source(source: str, read_frame: bool = True) -> dict:
+    started_at = time.time()
+    normalized_source = _normalize_video_source(source)
+    cap = cv2.VideoCapture(normalized_source, cv2.CAP_DSHOW) if isinstance(normalized_source, int) else cv2.VideoCapture(normalized_source)
+    try:
+        opened = bool(cap and cap.isOpened())
+        frame_ok = False
+        if opened and read_frame:
+            frame_ok, frame = cap.read()
+            if frame_ok and frame is not None:
+                height, width = frame.shape[:2]
+            else:
+                width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+                height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+        else:
+            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0) if opened else 0
+            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0) if opened else 0
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0) if opened else 0.0
+        return {
+            "source_open": opened,
+            "frame_read": frame_ok if read_frame else None,
+            "width": width,
+            "height": height,
+            "fps": round(fps, 2),
+            "elapsed_ms": int((time.time() - started_at) * 1000),
+        }
+    finally:
+        if cap:
+            cap.release()
+
+
+@app.get("/api/platform/video/summary")
+def get_platform_video_summary(deps=Depends(require_token)):
+    manager = _ensure_camera_manager()
+    runtimes = manager.list_runtime_statuses()
+    running = [item for item in runtimes if item.get("status") == "running"]
+    capture_open = [item for item in running if item.get("capture_open")]
+    model_info = AVAILABLE_MODELS.get(current_model_key, {})
+    try:
+        review_queue = alert_manager.get_detection_review_queue(limit=20)
+    except Exception:
+        review_queue = []
+    return {
+        "status": "success",
+        "data": {
+            "running_devices": len(running),
+            "capture_open": len(capture_open),
+            "runtime_total": len(runtimes),
+            "current_model_key": current_model_key,
+            "current_model_label": model_info.get("label", current_model_key),
+            "current_model_path": model_info.get("path", ""),
+            "current_model_exists": os.path.exists(model_info.get("path", "")),
+            "conf_threshold": _current_conf_threshold(),
+            "review_queue_count": len(review_queue),
+            "max_upload_mb": MAX_UPLOAD_MB,
+            "max_video_frames": MAX_VIDEO_FRAMES,
+        },
+    }
+
+
+@app.post("/api/platform/video/probe")
+def probe_platform_video_source(req: VideoSourceProbeRequest, deps=Depends(require_token)):
+    source = req.source.strip()
+    result = _probe_video_source(source, read_frame=req.read_frame)
+    result["source"] = source
+    return {"status": "success", "data": result}
+
+
+@app.post("/api/platform/devices/{device_id}/probe")
+def probe_platform_device(device_id: int, req: DeviceProbeRequest, deps=Depends(require_token)):
+    device = _get_device_or_404(device_id)
+    source = str(device.get("source") or "").strip()
+    if not source:
+        raise HTTPException(status_code=400, detail="device source is empty")
+    result = _probe_video_source(source, read_frame=req.read_frame)
+    result.update(
+        {
+            "device_id": device_id,
+            "device_code": device.get("device_code") or f"CAM-{device_id}",
+            "source": source,
+        }
+    )
+    return {"status": "success", "data": result}
+
+
 @app.post("/api/platform/devices/{device_id}/start")
 def start_platform_device(device_id: int, req: DeviceRuntimeStartRequest, deps=Depends(require_token)):
     global detector
@@ -468,7 +736,7 @@ def start_platform_device(device_id: int, req: DeviceRuntimeStartRequest, deps=D
         model_path=model_path,
         zone_name=device.get("zone_name") or "",
         restart=req.restart,
-        conf=float(os.getenv("DETECTOR_CONF_THRESHOLD", "0.3")),
+        conf=_current_conf_threshold(),
     )
     alert_manager.mark_device_heartbeat(int(device_id), status="online")
     detector = _get_primary_detector()
@@ -492,7 +760,7 @@ def stop_platform_device(device_id: int, deps=Depends(require_token)):
 
 
 @app.get("/api/platform/devices/{device_id}/stream")
-def get_platform_device_stream(device_id: int):
+def get_platform_device_stream(device_id: int, request: Request, deps=Depends(require_token)):
     device = _get_device_or_404(device_id)
     manager = _ensure_camera_manager()
     device_code = device.get("device_code") or f"CAM-{device_id}"
@@ -1183,13 +1451,29 @@ class LoginRequest(BaseModel):
     password: str
 
 @app.post("/api/login")
-def login(req: LoginRequest):
-    if req.username == ADMIN_USERNAME and req.password == ADMIN_PASSWORD:
+def login(req: LoginRequest, request: Request):
+    identifier = _login_identifier(request, req.username)
+    rate_state = _get_login_rate_state(identifier)
+    if rate_state["blocked"]:
+        raise HTTPException(
+            status_code=429,
+            detail=f"登录失败次数过多，请 {rate_state['retry_after']} 秒后重试",
+            headers={"Retry-After": str(rate_state["retry_after"])},
+        )
+
+    if _constant_time_equal(req.username, ADMIN_USERNAME) and _constant_time_equal(req.password, ADMIN_PASSWORD):
+        _clear_login_failures(identifier)
         return {"status": "success", "token": API_TOKEN}
-    return {"status": "error", "message": "鐢ㄦ埛鍚嶆垨瀵嗙爜閿欒"}
+
+    rate_state = _record_login_failure(identifier)
+    return {
+        "status": "error",
+        "message": "用户名或密码错误",
+        "remaining_attempts": rate_state["remaining_attempts"],
+    }
 
 class SettingsRequest(BaseModel):
-    email: str
+    email: str = ""
     wecom_webhook: str = ""
     wecom_mentions: str = ""
     wecom_corp_id: str = ""
@@ -1200,8 +1484,8 @@ class SettingsRequest(BaseModel):
     wecom_callback_aes_key: str = ""
     report_enabled: bool = False
     report_time: str = "09:00"
-    report_days: int = 1
-    conf_threshold: float
+    report_days: int = Field(default=1, ge=1, le=30)
+    conf_threshold: float = Field(default=0.3, ge=0.01, le=0.99)
 
 
 def _persist_env_value(key: str, value: str):
@@ -1301,23 +1585,37 @@ def update_settings(req: SettingsRequest, deps=Depends(require_token)):
 
 # 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 # 妯″瀷鍒囨崲锛氬垪鍑哄彲鐢ㄦā鍨?+ 鐑浛鎹?# 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
+def _first_existing_model(paths: list[str]) -> str:
+    for path in paths:
+        if path and os.path.exists(path):
+            return path
+    return paths[0]
+
+
+DEFAULT_WORKSHOP_MODEL_PATH = os.getenv("WORKSHOP_MODEL_PATH", "runs/detect/workshop_safety_model6/weights/best.pt")
+FALLBACK_MODEL_PATH = _first_existing_model([
+    DEFAULT_WORKSHOP_MODEL_PATH,
+    "yolo26n.pt",
+    "yolov8n.pt",
+])
+
 AVAILABLE_MODELS = {
     "original": {
-        "label": "鍘熷妯″瀷 (YOLOv8n 鏍囧噯鐗? mAP50: 97%",
-        "path":  "runs/detect/workshop_safety_model6/weights/best.pt",
+        "label": "生产检测模型",
+        "path": FALLBACK_MODEL_PATH,
         "cbam":  False,
     },
     "improved": {
-        "label": "鏀硅繘妯″瀷 (P2灏忕洰鏍囧ご + CBAM 娉ㄦ剰鍔?",
-        "path":  "runs/detect/runs/detect/workshop_safety_v3_p2cbam/weights/best.pt",
+        "label": "改进模型（P2 小目标头 + CBAM 注意力）",
+        "path": os.getenv("IMPROVED_MODEL_PATH", "runs/detect/workshop_safety_v3_p2cbam/weights/best.pt"),
         "cbam":  True,
     },
 }
-current_model_key = "original"   # 榛樿浣跨敤鍘熷妯″瀷锛坢AP50=97%锛?
+current_model_key = os.getenv("MODEL_KEY", "original")
 
 
 def _current_model_path() -> str:
-    return AVAILABLE_MODELS.get(current_model_key, {}).get("path", "runs/detect/workshop_safety_model6/weights/best.pt")
+    return AVAILABLE_MODELS.get(current_model_key, {}).get("path", FALLBACK_MODEL_PATH)
 
 
 def _ensure_camera_manager():
@@ -1404,7 +1702,7 @@ def _activate_model_key(target_model_key: str):
 
 
 @app.post("/api/switch-model")
-def switch_model(req: SwitchModelRequest):
+def switch_model(req: SwitchModelRequest, deps=Depends(require_token)):
     try:
         previous_model_key, info = _activate_model_key(req.model_key)
         alert_manager.record_model_rollout_event(
@@ -1418,7 +1716,7 @@ def switch_model(req: SwitchModelRequest):
         )
         return {"status": "success", "message": f"switched to {info['label']}"}
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        raise HTTPException(status_code=400, detail=str(e))
 
 # 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 # 绂荤嚎妫€娴嬶細涓婁紶鍥剧墖鎴栬棰戯紝杩斿洖鏍囨敞鍚庣殑鏂囦欢
@@ -1426,77 +1724,182 @@ def switch_model(req: SwitchModelRequest):
 IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.bmp', '.webp'}
 VIDEO_EXTS = {'.mp4', '.avi', '.mov', '.mkv'}
 
+
+def _remove_quietly(path: str):
+    try:
+        if path and os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+
+
+def _save_upload_with_limit(upload: UploadFile, output_path: str) -> int:
+    total = 0
+    chunk_size = 1024 * 1024
+    with open(output_path, "wb") as buffer:
+        while True:
+            chunk = upload.file.read(chunk_size)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_UPLOAD_BYTES:
+                buffer.close()
+                _remove_quietly(output_path)
+                raise HTTPException(status_code=413, detail=f"文件过大，最大允许 {MAX_UPLOAD_MB} MB")
+            buffer.write(chunk)
+    if total == 0:
+        _remove_quietly(output_path)
+        raise HTTPException(status_code=400, detail="上传文件为空")
+    return total
+
+
+def _summarize_yolo_results(results) -> dict[str, int]:
+    boxes = getattr(results, "boxes", None)
+    class_values = getattr(boxes, "cls", None) if boxes is not None else None
+    if class_values is None:
+        return {}
+    if hasattr(class_values, "cpu"):
+        class_values = class_values.cpu()
+    if hasattr(class_values, "tolist"):
+        class_values = class_values.tolist()
+    names = getattr(results, "names", {}) or {}
+    counts: dict[str, int] = {}
+    for raw_class_id in class_values or []:
+        class_id = int(raw_class_id)
+        label = str(names.get(class_id) or names.get(str(class_id)) or class_id)
+        counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
+def _merge_class_counts(target: dict[str, int], current: dict[str, int]):
+    for label, count in current.items():
+        target[label] = target.get(label, 0) + int(count)
+
+
+def _format_class_counts(class_counts: dict[str, int]) -> list[dict[str, int | str]]:
+    return [
+        {"label": label, "count": count}
+        for label, count in sorted(class_counts.items(), key=lambda item: item[1], reverse=True)
+    ]
+
+
 @app.post("/api/upload")
-def upload_detect(file: UploadFile = File(...)):
+def upload_detect(file: UploadFile = File(...), deps=Depends(require_token)):
     """
     鎺ユ敹涓婁紶鐨勫浘鐗囨垨瑙嗛鏂囦欢锛屼娇鐢ㄧ嫭绔嬬殑 YOLO 妯″瀷杩涜妫€娴嬶紙闃叉闃诲浜嬩欢寰幆鍜屽苟鍙戝啿绐侊級锛?    杩斿洖鏍囨敞浜嗚竟鐣屾鐨勮緭鍑烘枃浠?URL銆?    """
-    ext = os.path.splitext(file.filename)[1].lower()
-    uid = str(uuid.uuid4())[:8]
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in IMAGE_EXTS | VIDEO_EXTS:
+        raise HTTPException(status_code=400, detail=f"不支持的文件格式: {ext or 'unknown'}")
+
+    model_path = AVAILABLE_MODELS[current_model_key]["path"]
+    if not os.path.exists(model_path):
+        raise HTTPException(status_code=503, detail=f"当前模型文件不存在: {model_path}")
+
+    uid = uuid.uuid4().hex
     input_path = f"uploads/{uid}{ext}"
 
-    # 淇濆瓨涓婁紶鏂囦欢
-    with open(input_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    file_size = _save_upload_with_limit(file, input_path)
 
     try:
         from ultralytics import YOLO
-        local_model = YOLO(AVAILABLE_MODELS[current_model_key]["path"])
+        local_model = YOLO(model_path)
+        conf_threshold = _current_conf_threshold()
+        started_at = time.time()
+        model_info = AVAILABLE_MODELS.get(current_model_key, {})
 
         if ext in IMAGE_EXTS:
             # 鈹€鈹€ 鍥剧墖妫€娴?鈹€鈹€
             output_path = f"outputs/{uid}_result{ext}"
-            results = local_model.predict(input_path, conf=0.3, verbose=False)[0]
+            results = local_model.predict(input_path, conf=conf_threshold, verbose=False)[0]
             annotated = results.plot()
             cv2.imwrite(output_path, annotated)
+            height, width = annotated.shape[:2]
+            class_counts = _summarize_yolo_results(results)
             return {
                 "status": "success",
                 "type": "image",
                 "output_url": f"/outputs/{uid}_result{ext}",
-                "detections": len(results.boxes)
+                "detections": len(results.boxes),
+                "summary": {
+                    "source_name": file.filename or "",
+                    "file_size_bytes": file_size,
+                    "model_key": current_model_key,
+                    "model_label": model_info.get("label", current_model_key),
+                    "conf_threshold": conf_threshold,
+                    "width": width,
+                    "height": height,
+                    "class_counts": _format_class_counts(class_counts),
+                    "processing_seconds": round(time.time() - started_at, 2),
+                },
             }
 
         elif ext in VIDEO_EXTS:
             # 鈹€鈹€ 瑙嗛妫€娴嬶紙閫愬抚鎺ㄧ悊锛夆攢鈹€
             output_path = f"outputs/{uid}_result.mp4"
             cap = cv2.VideoCapture(input_path)
+            if not cap.isOpened():
+                raise HTTPException(status_code=400, detail="无法读取上传的视频文件")
             fps = cap.get(cv2.CAP_PROP_FPS) or 25
             w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            if w <= 0 or h <= 0:
+                cap.release()
+                raise HTTPException(status_code=400, detail="视频尺寸无效，无法检测")
             fourcc = cv2.VideoWriter_fourcc(*'mp4v')
             out = cv2.VideoWriter(output_path, fourcc, fps, (w, h))
 
             total_detections = 0
             frame_count = 0
+            class_counts: dict[str, int] = {}
             while True:
                 ret, frame = cap.read()
                 if not ret:
                     break
+                if frame_count >= MAX_VIDEO_FRAMES:
+                    break
                 frame_count += 1
-                results = local_model.predict(frame, conf=0.3, verbose=False)[0]
+                results = local_model.predict(frame, conf=conf_threshold, verbose=False)[0]
                 total_detections += len(results.boxes)
+                _merge_class_counts(class_counts, _summarize_yolo_results(results))
                 annotated = results.plot()
                 out.write(annotated)
 
             cap.release()
             out.release()
+            if frame_count == 0:
+                _remove_quietly(output_path)
+                raise HTTPException(status_code=400, detail="视频没有可读取帧")
             return {
                 "status": "success",
                 "type": "video",
                 "output_url": f"/outputs/{uid}_result.mp4",
                 "frames": frame_count,
-                "detections": total_detections
+                "detections": total_detections,
+                "truncated": frame_count >= MAX_VIDEO_FRAMES,
+                "summary": {
+                    "source_name": file.filename or "",
+                    "file_size_bytes": file_size,
+                    "model_key": current_model_key,
+                    "model_label": model_info.get("label", current_model_key),
+                    "conf_threshold": conf_threshold,
+                    "width": w,
+                    "height": h,
+                    "fps": round(float(fps), 2),
+                    "processed_seconds": round(frame_count / float(fps or 25), 2),
+                    "class_counts": _format_class_counts(class_counts),
+                    "processing_seconds": round(time.time() - started_at, 2),
+                },
             }
 
-        else:
-            return {"status": "error", "message": f"涓嶆敮鎸佺殑鏂囦欢鏍煎紡: {ext}"}
-
+    except HTTPException:
+        raise
     except Exception as e:
-        return {"status": "error", "message": str(e)}
+        raise HTTPException(status_code=500, detail=str(e))
 
 # 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 # CSV 瀵煎嚭锛氬皢鎵€鏈夎繚瑙勮褰曞鍑轰负鍙笅杞芥枃浠?# 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 @app.get("/api/export-alerts")
-def export_alerts():
+def export_alerts(deps=Depends(require_token)):
     """灏嗘暟鎹簱涓墍鏈夊憡璀﹁褰曞鍑轰负 CSV 鏂囦欢"""
     alerts = alert_manager.get_alerts(limit=10000)
 
@@ -1523,17 +1926,18 @@ def export_alerts():
 # 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
 # AI 鍔╂墜锛氳嚜鐒惰瑷€鏌ヨ + 鑷姩鎶ュ憡鐢熸垚
 # 鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€鈹€
-from core.ai_assistant import natural_language_query, generate_report, stream_report_text, stream_query_events, save_ai_chat_log, get_ai_chat_logs, clear_ai_chat_logs, delete_ai_chat_log, save_ai_message, get_session_messages, get_sessions
+from core.ai_assistant import natural_language_query, generate_report, stream_report_text, stream_query_events, save_ai_chat_log, get_ai_chat_logs, clear_ai_chat_logs, delete_ai_chat_log, save_ai_message, get_session_messages, get_sessions, delete_ai_session
+from core.llm_utils import is_llm_available
 from core.redis_rag import redis_rag
 from core.mcp_client import mcp_client
 from core.agent_service import run_agent
 
 class AIQueryRequest(BaseModel):
-    question: str
+    question: str = Field(min_length=1, max_length=2000)
     session_id: str | None = None
 
 class AIReportRequest(BaseModel):
-    days: int = 7
+    days: int = Field(default=7, ge=1, le=30)
     session_id: str | None = None
 
 class RAGDocument(BaseModel):
@@ -1545,15 +1949,15 @@ class RAGIndexRequest(BaseModel):
     docs: List[RAGDocument]
 
 class RAGSearchRequest(BaseModel):
-    query: str
-    top_k: int = 5
+    query: str = Field(min_length=1, max_length=1000)
+    top_k: int = Field(default=5, ge=1, le=20)
 
 class MCPCallRequest(BaseModel):
     name: str
     arguments: dict = Field(default_factory=dict)
 
 class AgentRunRequest(BaseModel):
-    task: str
+    task: str = Field(min_length=1, max_length=3000)
     session_id: str | None = None
     use_rag: bool = True
     use_sql: bool = True
@@ -1565,12 +1969,263 @@ class AIEmailRequest(BaseModel):
     body: str
 
 class AIReportEmailRequest(BaseModel):
-    days: int = 7
+    days: int = Field(default=7, ge=1, le=30)
     session_id: str | None = None
 
 class AIWeComRequest(BaseModel):
     title: str
     body: str
+
+
+def _readiness_check(category: str, key: str, label: str, status: str, detail: str, action: str = "", blocking: bool = False):
+    return {
+        "category": category,
+        "key": key,
+        "label": label,
+        "status": status,
+        "detail": detail,
+        "action": action,
+        "blocking": blocking,
+    }
+
+
+def _storage_check(path: str, label: str):
+    abs_path = os.path.abspath(path)
+    exists = os.path.isdir(abs_path)
+    writable = exists and os.access(abs_path, os.W_OK)
+    try:
+        usage = shutil.disk_usage(abs_path if exists else os.getcwd())
+        free_gb = round(usage.free / 1024 / 1024 / 1024, 2)
+    except Exception:
+        free_gb = 0
+    status = "ok" if exists and writable and free_gb >= 1 else "error"
+    detail = f"{abs_path} | free {free_gb} GB"
+    action = "" if status == "ok" else "确认目录存在、可写，并至少保留 1GB 可用空间"
+    return _readiness_check("storage", path, label, status, detail, action, status == "error")
+
+
+def _credential_is_strong(value: str, insecure_values: set[str], min_length: int = 16) -> bool:
+    normalized = (value or "").strip()
+    return len(normalized) >= min_length and normalized not in insecure_values
+
+
+def _build_system_readiness() -> dict:
+    checks = []
+    actions = []
+    operational = alert_manager.get_operational_health()
+    database_status = "ok" if operational.get("database", {}).get("status") == "up" else "error"
+    checks.append(
+        _readiness_check(
+            "core",
+            "database",
+            "数据库连接",
+            database_status,
+            operational.get("database", {}).get("name") or os.getenv("DB_NAME", ""),
+            "检查 MySQL 服务、账号密码和库名配置",
+            database_status == "error",
+        )
+    )
+
+    model_path = _current_model_path()
+    model_exists = os.path.exists(model_path)
+    checks.append(
+        _readiness_check(
+            "core",
+            "model",
+            "检测模型",
+            "ok" if model_exists else "error",
+            model_path,
+            "确认模型权重路径存在，或在 .env 中配置 WORKSHOP_MODEL_PATH",
+            not model_exists,
+        )
+    )
+
+    for folder, label in (
+        ("alerts", "告警证据目录"),
+        ("uploads", "上传缓存目录"),
+        ("outputs", "检测输出目录"),
+        ("static", "前端静态目录"),
+    ):
+        checks.append(_storage_check(folder, label))
+
+    api_token_ok = _credential_is_strong(API_TOKEN, {DEFAULT_API_TOKEN, "change_me_to_a_strong_random_string"}, 24)
+    checks.append(
+        _readiness_check(
+            "security",
+            "api_token",
+            "API Token",
+            "ok" if api_token_ok else "error",
+            "已配置" if api_token_ok else "仍为默认值或强度不足",
+            "上线前在 .env 中写入 24 位以上随机 API_TOKEN",
+            not api_token_ok,
+        )
+    )
+
+    admin_password_ok = _credential_is_strong(ADMIN_PASSWORD, {DEFAULT_ADMIN_PASSWORD, "admin", "password"}, 12)
+    checks.append(
+        _readiness_check(
+            "security",
+            "admin_password",
+            "管理员密码",
+            "ok" if admin_password_ok else "error",
+            "已配置" if admin_password_ok else "仍为默认值或强度不足",
+            "上线前在 .env 中写入 12 位以上复杂 ADMIN_PASSWORD",
+            not admin_password_ok,
+        )
+    )
+
+    is_production = APP_ENV in {"production", "prod"}
+    checks.append(
+        _readiness_check(
+            "security",
+            "app_env",
+            "运行环境",
+            "ok" if is_production else "warn",
+            APP_ENV,
+            "正式部署时将 APP_ENV 设置为 production",
+            False,
+        )
+    )
+    checks.append(
+        _readiness_check(
+            "security",
+            "login_rate_limit",
+            "登录限流",
+            "ok" if LOGIN_MAX_ATTEMPTS > 0 and LOGIN_WINDOW_SECONDS >= 60 else "warn",
+            f"{LOGIN_MAX_ATTEMPTS} 次 / {LOGIN_WINDOW_SECONDS} 秒",
+            "建议保留登录限流，生产环境不要设置过大的尝试次数",
+            False,
+        )
+    )
+
+    checks.append(
+        _readiness_check(
+            "ai",
+            "llm",
+            "大模型服务",
+            "ok" if is_llm_available() else "warn",
+            os.getenv("AGENT_MODEL", "gpt-4o-mini"),
+            "配置 OPENAI_API_KEY 或兼容网关后启用 AI 问答和报告",
+            False,
+        )
+    )
+    checks.append(
+        _readiness_check(
+            "ai",
+            "rag",
+            "知识库检索",
+            "ok" if redis_rag.is_available() else "warn",
+            "Redis 可用" if redis_rag.is_available() else "Redis 未连接",
+            "配置 REDIS_URL 后启用知识库检索",
+            False,
+        )
+    )
+    checks.append(
+        _readiness_check(
+            "integration",
+            "notify",
+            "通知通道",
+            "ok" if notifier.is_email_configured() or notifier.is_wecom_configured() else "warn",
+            f"email={notifier.is_email_configured()} wecom={notifier.is_wecom_configured()}",
+            "至少配置邮箱或企业微信，保证告警和报告可送达",
+            False,
+        )
+    )
+
+    try:
+        runtime_statuses = _ensure_camera_manager().list_runtime_statuses()
+    except Exception:
+        runtime_statuses = []
+    running_devices = [item for item in runtime_statuses if item.get("status") == "running"]
+    checks.append(
+        _readiness_check(
+            "video",
+            "runtime",
+            "视频运行实例",
+            "ok" if running_devices else "warn",
+            f"{len(running_devices)} running / {len(runtime_statuses)} total",
+            "接入真实摄像头后，在设备中心启动检测实例",
+            False,
+        )
+    )
+
+    table_counts = operational.get("table_counts") or {}
+    checks.append(
+        _readiness_check(
+            "data",
+            "baseline",
+            "基础数据",
+            "ok" if int(table_counts.get("devices") or 0) > 0 and int(table_counts.get("rules") or 0) > 0 else "warn",
+            f"devices={table_counts.get('devices', 0)} rules={table_counts.get('rules', 0)} alerts={table_counts.get('alerts', 0)}",
+            "上线前录入真实设备、规则，并完成至少一次检测链路验证",
+            False,
+        )
+    )
+
+    for item in checks:
+        if item["status"] != "ok" and item.get("action"):
+            actions.append(
+                {
+                    "label": item["label"],
+                    "status": item["status"],
+                    "blocking": item["blocking"],
+                    "action": item["action"],
+                }
+            )
+
+    error_count = sum(1 for item in checks if item["status"] == "error")
+    warning_count = sum(1 for item in checks if item["status"] == "warn")
+    blocking_count = sum(1 for item in checks if item.get("blocking"))
+    runtime_ready = database_status == "ok" and model_exists
+    production_ready = blocking_count == 0
+    return {
+        "overall_status": "ready" if production_ready else "blocked",
+        "runtime_ready": runtime_ready,
+        "production_ready": production_ready,
+        "environment": APP_ENV,
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "summary": {
+            "total": len(checks),
+            "ok": sum(1 for item in checks if item["status"] == "ok"),
+            "warn": warning_count,
+            "error": error_count,
+            "blocking": blocking_count,
+        },
+        "limits": {
+            "max_upload_mb": MAX_UPLOAD_MB,
+            "max_video_frames": MAX_VIDEO_FRAMES,
+            "conf_threshold": _current_conf_threshold(),
+            "login_max_attempts": LOGIN_MAX_ATTEMPTS,
+            "login_window_seconds": LOGIN_WINDOW_SECONDS,
+        },
+        "checks": checks,
+        "actions": actions,
+        "table_counts": table_counts,
+    }
+
+
+@app.get("/api/ai/status", dependencies=[Depends(require_token)])
+def ai_status():
+    sessions = get_sessions(10)
+    return {
+        "status": "success",
+        "data": {
+            "llm_available": is_llm_available(),
+            "agent_model": os.getenv("AGENT_MODEL", "gpt-4o-mini"),
+            "query_model": os.getenv("QUERY_INTENT_MODEL", "deepseek-v3.2"),
+            "rag_available": redis_rag.is_available(),
+            "mcp_configured": mcp_client.configured(),
+            "email_configured": notifier.is_email_configured(),
+            "wecom_configured": notifier.is_wecom_configured(),
+            "recent_sessions": len(sessions),
+        },
+    }
+
+
+@app.get("/api/system/readiness", dependencies=[Depends(require_token)])
+def system_readiness():
+    return {"status": "success", "data": _build_system_readiness()}
+
 
 @app.post("/api/ai/query", dependencies=[Depends(require_token)])
 def ai_query(req: AIQueryRequest):
@@ -1583,7 +2238,7 @@ def ai_report(req: AIReportRequest):
     """鑱氬悎缁熻鏁版嵁 鈫?AI 鐢熸垚涓枃鍒嗘瀽鎶ュ憡"""
     result = generate_report(date_range_days=req.days)
     if req.session_id and result.get("report"):
-        save_ai_message(req.session_id, "user", "鐢熸垚鎶ュ憡")
+        save_ai_message(req.session_id, "user", "生成报告")
         save_ai_message(req.session_id, "assistant", result.get("report", ""))
     return {"status": "success", "data": result}
 
@@ -1597,6 +2252,14 @@ def ai_session_messages(session_id: str, limit: int = 30):
     """鑾峰彇鏌愪細璇濈殑娑堟伅鍒楄〃"""
     return {"status": "success", "data": get_session_messages(session_id, limit)}
 
+@app.delete("/api/ai/sessions/{session_id}", dependencies=[Depends(require_token)])
+def ai_session_delete(session_id: str):
+    """Delete one AI conversation and its derived memory state."""
+    if not session_id or len(session_id) > 64:
+        raise HTTPException(status_code=400, detail="invalid session id")
+    delete_ai_session(session_id)
+    return {"status": "success"}
+
 @app.get("/api/ai/logs", dependencies=[Depends(require_token)])
 def ai_logs(limit: int = 50):
     """鑾峰彇 AI 鑱婂ぉ鍘嗗彶璁板綍"""
@@ -1607,7 +2270,7 @@ def ai_logs_clear():
     """娓呯┖ AI 鑱婂ぉ鍘嗗彶璁板綍"""
     ok = clear_ai_chat_logs()
     if not ok:
-        raise HTTPException(status_code=500, detail="娓呯┖澶辫触")
+        raise HTTPException(status_code=500, detail="清空失败")
     return {"status": "success"}
 
 @app.delete("/api/ai/logs/{log_id}", dependencies=[Depends(require_token)])
@@ -1615,7 +2278,7 @@ def ai_log_delete(log_id: int):
     """鍒犻櫎鍗曟潯 AI 鑱婂ぉ璁板綍"""
     ok = delete_ai_chat_log(log_id)
     if not ok:
-        raise HTTPException(status_code=404, detail="璁板綍涓嶅瓨鍦ㄦ垨鍒犻櫎澶辫触")
+        raise HTTPException(status_code=404, detail="记录不存在或删除失败")
     return {"status": "success"}
 
 def _sse(data: dict) -> str:
@@ -1645,10 +2308,10 @@ def ai_report_stream(req: AIReportRequest):
         except Exception as e:
             yield _sse({"type": "error", "message": str(e)})
         if req.session_id and full_text:
-            save_ai_message(req.session_id, "user", "鐢熸垚鎶ュ憡")
+            save_ai_message(req.session_id, "user", "生成报告")
             save_ai_message(req.session_id, "assistant", full_text)
         if full_text:
-            save_ai_chat_log("鐢熸垚鎶ュ憡", full_text, "report", {"days": req.days}, mode="report")
+            save_ai_chat_log("生成报告", full_text, "report", {"days": req.days}, mode="report")
         yield "data: [DONE]\n\n"
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -1709,7 +2372,7 @@ def ai_report_email(req: AIReportEmailRequest):
     subject = f"[Workshop Safety AI] last {req.days} days report"
     notifier.send_text(subject, report_text)
     if req.session_id:
-        save_ai_message(req.session_id, "user", "鍙戦€佹姤鍛婂埌閭")
+        save_ai_message(req.session_id, "user", "发送报告到邮箱")
         save_ai_message(req.session_id, "assistant", report_text)
     return {
         "status": "success",
@@ -1744,7 +2407,7 @@ def ai_report_wecom(req: AIReportEmailRequest):
     title = f"Workshop Safety AI report: last {req.days} days"
     notifier.send_wecom(title, report_text)
     if req.session_id:
-        save_ai_message(req.session_id, "user", "鍙戦€佹姤鍛婂埌浼佷笟寰俊")
+        save_ai_message(req.session_id, "user", "发送报告到企业微信")
         save_ai_message(req.session_id, "assistant", report_text)
     return {
         "status": "success",

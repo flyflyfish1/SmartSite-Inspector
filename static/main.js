@@ -1,6 +1,9 @@
 document.addEventListener("DOMContentLoaded", () => {
     const state = {
-        token: "",
+        token: sessionStorage.getItem("workshopSafetyToken") || "",
+        eventsBound: false,
+        canvasReady: false,
+        pollersStarted: false,
         alerts: [],
         devices: [],
         deviceRuntimes: [],
@@ -9,9 +12,14 @@ document.addEventListener("DOMContentLoaded", () => {
         auditLogs: [],
         stats: null,
         overview: null,
+        aiStatus: null,
+        videoSummary: null,
+        systemReadiness: null,
         charts: {},
         polygonPoints: [],
         selectedPreviewDeviceId: null,
+        aiSessionId: sessionStorage.getItem("workshopAiSessionId") || `session-${Date.now()}`,
+        aiMessages: [],
     };
 
     const TYPE_MAP = {
@@ -24,11 +32,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const STATUS_CLASS = {
         ok: "status-ok",
+        ready: "status-ok",
         online: "status-ok",
         configured: "status-ok",
         standby: "status-warn",
         maintenance: "status-warn",
         unconfigured: "status-warn",
+        warn: "status-warn",
+        warning: "status-warn",
+        blocked: "status-danger",
+        error: "status-danger",
         missing: "status-danger",
         offline: "status-danger",
         down: "status-danger",
@@ -36,6 +49,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const loginOverlay = document.getElementById("login-overlay");
     const appShell = document.getElementById("app-shell");
+
+    function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            "\"": "&quot;",
+            "'": "&#039;",
+        }[char]));
+    }
+
+    function authUrl(url) {
+        const target = new URL(url, window.location.origin);
+        target.searchParams.set("access_token", state.token);
+        return `${target.pathname}${target.search}`;
+    }
+
+    function safeAssetUrl(path) {
+        const normalized = String(path || "").replace(/\\/g, "/").replace(/^\/+/, "");
+        if (!/^(alerts|outputs)\//.test(normalized)) return "";
+        return authUrl(`/${normalized.split("/").map(encodeURIComponent).join("/")}`);
+    }
+
+    function clearSession() {
+        state.token = "";
+        sessionStorage.removeItem("workshopSafetyToken");
+        appShell.classList.add("hidden");
+        loginOverlay.classList.add("active");
+    }
 
     const apiCall = async (url, options = {}) => {
         options.headers = options.headers || {};
@@ -45,8 +87,11 @@ document.addEventListener("DOMContentLoaded", () => {
         options.headers.Authorization = `Bearer ${state.token}`;
         const response = await fetch(url, options);
         if (!response.ok) {
-            const body = await response.text();
-            throw new Error(body || `HTTP ${response.status}`);
+            const contentType = response.headers.get("content-type") || "";
+            const body = contentType.includes("application/json") ? await response.json() : await response.text();
+            const message = typeof body === "string" ? body : (body.detail?.message || body.detail || body.message);
+            if (response.status === 401) clearSession();
+            throw new Error(typeof message === "string" ? message : JSON.stringify(message || `HTTP ${response.status}`));
         }
         return response.json();
     };
@@ -63,18 +108,66 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function labelType(type) {
-        return TYPE_MAP[type] || type || "未知";
+        return escapeHtml(TYPE_MAP[type] || type || "未知");
     }
 
     function severityTag(severity) {
         const value = severity || "medium";
         const cls = value === "critical" ? "status-danger" : value === "high" ? "status-warn" : "status-ok";
-        return `<span class="status-pill ${cls}">${value}</span>`;
+        return `<span class="status-pill ${cls}">${escapeHtml(value)}</span>`;
     }
 
     function textStatus(value) {
         const cls = STATUS_CLASS[value] || "status-warn";
-        return `<span class="status-pill ${cls}">${value}</span>`;
+        return `<span class="status-pill ${cls}">${escapeHtml(value)}</span>`;
+    }
+
+    function boolStatus(value) {
+        return value ? textStatus("configured") : textStatus("missing");
+    }
+
+    function setProbeMessage(message, tone = "") {
+        const el = document.getElementById("device-probe-result");
+        if (!el) return;
+        el.className = `probe-result ${tone}`.trim();
+        el.textContent = message;
+    }
+
+    function setButtonBusy(button, isBusy, busyText = "处理中...") {
+        if (!button) return;
+        if (isBusy) {
+            button.dataset.originalText = button.textContent;
+            button.textContent = busyText;
+            button.disabled = true;
+            return;
+        }
+        button.textContent = button.dataset.originalText || button.textContent;
+        button.disabled = false;
+    }
+
+    function formatBytes(bytes) {
+        const value = Number(bytes || 0);
+        if (!value) return "0 B";
+        if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+        return `${(value / 1024 / 1024).toFixed(1)} MB`;
+    }
+
+    function renderMetricList(containerId, items, emptyText = "") {
+        const container = document.getElementById(containerId);
+        if (!container) return;
+        if (!items.length) {
+            container.innerHTML = emptyText ? `<div class="metric-item"><div>${escapeHtml(emptyText)}</div></div>` : "";
+            return;
+        }
+        container.innerHTML = items.map((item) => `
+            <div class="metric-item">
+                <div>
+                    <div class="feed-title">${escapeHtml(item.title)}</div>
+                    <div class="feed-meta">${escapeHtml(item.meta || "")}</div>
+                </div>
+                <div class="metric-value">${escapeHtml(item.value)}</div>
+            </div>
+        `).join("");
     }
 
     function switchPage(targetId) {
@@ -89,6 +182,14 @@ document.addEventListener("DOMContentLoaded", () => {
             loadSettings();
             loadModels();
             loadAuditLogs();
+            loadSystemReadiness();
+        }
+        if (targetId === "page-monitor" || targetId === "page-detect" || targetId === "page-devices") {
+            loadVideoSummary();
+        }
+        if (targetId === "page-ai") {
+            loadAIStatus();
+            loadAISessions();
         }
     }
 
@@ -102,11 +203,20 @@ document.addEventListener("DOMContentLoaded", () => {
                 body: JSON.stringify({ username, password }),
             });
             const data = await response.json();
+            if (!response.ok) {
+                const detail = data.detail || data.message || "登录失败";
+                showError("login-error", typeof detail === "string" ? detail : JSON.stringify(detail), 3500);
+                return;
+            }
             if (data.status !== "success") {
-                showError("login-error", data.message || "登录失败", 2500);
+                const suffix = Number.isFinite(data.remaining_attempts)
+                    ? `，剩余 ${data.remaining_attempts} 次`
+                    : "";
+                showError("login-error", `${data.message || "登录失败"}${suffix}`, 2500);
                 return;
             }
             state.token = data.token;
+            sessionStorage.setItem("workshopSafetyToken", state.token);
             loginOverlay.classList.remove("active");
             appShell.classList.remove("hidden");
             await bootstrap();
@@ -117,8 +227,8 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     async function bootstrap() {
-        bindEvents();
-        setupCanvas();
+        if (!state.eventsBound) bindEvents();
+        if (!state.canvasReady) setupCanvas();
         await Promise.all([
             loadOverviewData(),
             loadAlerts(),
@@ -128,19 +238,36 @@ document.addEventListener("DOMContentLoaded", () => {
             loadAuditLogs(),
             loadModels(),
             loadSettings(),
+            loadSystemReadiness(),
+            loadVideoSummary(),
+            loadAIStatus(),
+            loadAISessions(),
         ]);
         switchPage("page-overview");
-        setInterval(loadAlerts, 4000);
-        setInterval(loadOverviewData, 12000);
+        renderAIChat();
+        document.getElementById("btn-export-alerts").href = authUrl("/api/export-alerts");
+        if (!state.pollersStarted) {
+            setInterval(loadAlerts, 4000);
+            setInterval(loadOverviewData, 12000);
+            state.pollersStarted = true;
+        }
     }
 
     function bindEvents() {
-        document.getElementById("btn-logout").addEventListener("click", () => window.location.reload());
+        state.eventsBound = true;
+        document.getElementById("btn-logout").addEventListener("click", clearSession);
         document.querySelectorAll(".nav-item").forEach((item) => {
             item.addEventListener("click", () => switchPage(item.dataset.target));
         });
         document.getElementById("btn-refresh-overview").addEventListener("click", loadOverviewData);
+        document.getElementById("btn-refresh-video").addEventListener("click", async () => {
+            await Promise.all([loadDevices(), loadVideoSummary()]);
+        });
+        document.getElementById("btn-refresh-devices").addEventListener("click", async () => {
+            await Promise.all([loadDevices(), loadVideoSummary()]);
+        });
         document.getElementById("btn-add-device").addEventListener("click", createDevice);
+        document.getElementById("btn-probe-device-source").addEventListener("click", probeDeviceSource);
         document.getElementById("btn-add-rule").addEventListener("click", createRule);
         document.getElementById("btn-select-file").addEventListener("click", () => {
             document.getElementById("file-input").click();
@@ -166,14 +293,20 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         });
         document.getElementById("btn-ai-ask").addEventListener("click", runAIQuery);
+        document.getElementById("btn-ai-agent").addEventListener("click", runAIAgent);
         document.getElementById("btn-ai-report").addEventListener("click", runAIReport);
+        document.getElementById("btn-ai-report-email").addEventListener("click", sendAIReportToEmail);
         document.getElementById("btn-ai-report-wecom").addEventListener("click", sendAIReportToWeCom);
+        document.getElementById("btn-ai-new-session").addEventListener("click", newAISession);
+        document.getElementById("btn-ai-refresh-sessions").addEventListener("click", loadAISessions);
+        document.getElementById("btn-ai-delete-session").addEventListener("click", deleteCurrentAISession);
         document.querySelectorAll(".chip").forEach((chip) => {
             chip.addEventListener("click", () => {
                 document.getElementById("ai-input").value = chip.dataset.q;
             });
         });
         document.getElementById("btn-switch-model").addEventListener("click", switchModel);
+        document.getElementById("btn-refresh-readiness").addEventListener("click", loadSystemReadiness);
         document.getElementById("setting-conf").addEventListener("input", (event) => {
             document.getElementById("setting-conf-val").textContent = event.target.value;
         });
@@ -260,6 +393,61 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    async function loadVideoSummary() {
+        try {
+            const data = await apiCall("/api/platform/video/summary");
+            state.videoSummary = data.data || {};
+            renderVideoSummary();
+        } catch (error) {
+            console.error("loadVideoSummary failed", error);
+        }
+    }
+
+    async function loadAIStatus() {
+        try {
+            const data = await apiCall("/api/ai/status");
+            state.aiStatus = data.data || {};
+            renderAIStatus();
+        } catch (error) {
+            console.error("loadAIStatus failed", error);
+        }
+    }
+
+    async function loadSystemReadiness() {
+        try {
+            const data = await apiCall("/api/system/readiness");
+            state.systemReadiness = data.data || {};
+            renderSystemReadiness();
+        } catch (error) {
+            console.error("loadSystemReadiness failed", error);
+        }
+    }
+
+    async function loadAISessions() {
+        try {
+            const data = await apiCall("/api/ai/sessions?limit=12");
+            renderAISessions(data.data || []);
+        } catch (error) {
+            console.error("loadAISessions failed", error);
+        }
+    }
+
+    async function loadAISessionMessages(sessionId) {
+        try {
+            const data = await apiCall(`/api/ai/sessions/${encodeURIComponent(sessionId)}/messages?limit=30`);
+            state.aiSessionId = sessionId;
+            sessionStorage.setItem("workshopAiSessionId", state.aiSessionId);
+            state.aiMessages = (data.data || []).map((item) => ({
+                role: item.role,
+                content: item.content || "",
+            }));
+            renderAIChat();
+            await loadAISessions();
+        } catch (error) {
+            console.error("loadAISessionMessages failed", error);
+        }
+    }
+
     function buildKpiCards() {
         const summary = state.overview?.summary || {};
         const cards = [
@@ -275,6 +463,83 @@ document.addEventListener("DOMContentLoaded", () => {
                 <div class="kpi-note">${note}</div>
             </div>
         `).join("");
+    }
+
+    function renderCompactKpis(containerId, cards) {
+        const container = document.getElementById(containerId);
+        if (!container) return;
+        container.innerHTML = cards.map(([label, value, note]) => `
+            <div class="kpi-card">
+                <div class="kpi-label">${escapeHtml(label)}</div>
+                <div class="kpi-value">${escapeHtml(value)}</div>
+                <div class="kpi-note">${escapeHtml(note)}</div>
+            </div>
+        `).join("");
+    }
+
+    function renderVideoSummary() {
+        const summary = state.videoSummary || {};
+        const cards = [
+            ["运行实例", summary.running_devices ?? 0, "当前检测线程"],
+            ["可用画面", `${summary.capture_open ?? 0} / ${summary.runtime_total ?? 0}`, "视频源连通"],
+            ["当前模型", summary.current_model_label || "-", summary.current_model_exists ? "权重可用" : "权重缺失"],
+            ["识别阈值", summary.conf_threshold ?? "-", `队列待复核 ${summary.review_queue_count ?? 0}`],
+        ];
+        renderCompactKpis("video-summary-grid", cards);
+        renderCompactKpis("detect-summary-grid", [
+            ["上传上限", `${summary.max_upload_mb ?? "-"} MB`, "离线检测文件"],
+            ["视频帧上限", summary.max_video_frames ?? "-", "超出会截断处理"],
+            ["模型状态", summary.current_model_exists ? "可用" : "缺失", summary.current_model_path || "-"],
+            ["待复核样本", summary.review_queue_count ?? 0, "低置信度告警"],
+        ]);
+        const empty = document.getElementById("monitor-empty");
+        if (empty) {
+            empty.classList.toggle("hidden", Boolean((summary.capture_open || 0) > 0));
+        }
+    }
+
+    function renderAIStatus() {
+        const status = state.aiStatus || {};
+        renderCompactKpis("ai-status-grid", [
+            ["LLM", status.llm_available ? "可用" : "未配置", status.agent_model || "-"],
+            ["知识库", status.rag_available ? "可用" : "离线", "RAG 检索"],
+            ["邮件", status.email_configured ? "已配置" : "未配置", "报告推送"],
+            ["企业微信", status.wecom_configured ? "已配置" : "未配置", "告警/报告"],
+        ]);
+    }
+
+    function renderSystemReadiness() {
+        const readiness = state.systemReadiness || {};
+        const summary = readiness.summary || {};
+        renderCompactKpis("readiness-summary-grid", [
+            ["上线状态", readiness.production_ready ? "可上线" : "待处理", readiness.environment || "-"],
+            ["运行核心", readiness.runtime_ready ? "可用" : "异常", `阻塞项 ${summary.blocking ?? 0}`],
+            ["检查通过", `${summary.ok ?? 0} / ${summary.total ?? 0}`, `告警 ${summary.warn ?? 0}`],
+            ["检测限制", `${readiness.limits?.max_upload_mb ?? "-"} MB`, `视频 ${readiness.limits?.max_video_frames ?? "-"} 帧`],
+        ]);
+
+        const checkList = document.getElementById("readiness-check-list");
+        if (checkList) {
+            checkList.innerHTML = (readiness.checks || []).map((item) => `
+                <div class="check-item">
+                    <div>
+                        <div class="feed-title">${escapeHtml(item.label)}</div>
+                        <div class="feed-meta">${escapeHtml(item.category)} · ${escapeHtml(item.detail || "")}</div>
+                    </div>
+                    ${textStatus(item.status)}
+                </div>
+            `).join("") || `<div class="empty-state compact">暂无自检数据</div>`;
+        }
+
+        renderMetricList(
+            "readiness-action-list",
+            (readiness.actions || []).map((item) => ({
+                title: item.label,
+                value: item.blocking ? "阻塞" : "提醒",
+                meta: item.action,
+            })),
+            "暂无待处理项"
+        );
     }
 
     function ensureChart(domId) {
@@ -293,7 +558,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const health = state.overview?.health || {};
         document.getElementById("health-grid").innerHTML = Object.entries(health).map(([key, value]) => `
             <div class="health-item">
-                <div class="health-key">${key}</div>
+                <div class="health-key">${escapeHtml(key)}</div>
                 <div class="health-value">${textStatus(String(value))}</div>
             </div>
         `).join("");
@@ -301,27 +566,27 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("risk-zone-list").innerHTML = (state.overview?.risk_by_zone || []).map((item) => `
             <div class="metric-item">
                 <div>
-                    <div class="feed-title">${item.zone_name || "未命名区域"}</div>
-                    <div class="feed-meta">${item.device_count} 台设备</div>
+                    <div class="feed-title">${escapeHtml(item.zone_name || "未命名区域")}</div>
+                    <div class="feed-meta">${escapeHtml(item.device_count)} 台设备</div>
                 </div>
-                <div class="metric-value">${item.risk_score}</div>
+                <div class="metric-value">${escapeHtml(item.risk_score)}</div>
             </div>
         `).join("") || `<div class="metric-item"><div>暂无数据</div></div>`;
 
         document.getElementById("top-device-list").innerHTML = (state.overview?.top_devices || []).map((item) => `
             <div class="metric-item">
                 <div>
-                    <div class="feed-title">${item.device_code}</div>
-                    <div class="feed-meta">${item.name} · ${item.zone_name}</div>
+                    <div class="feed-title">${escapeHtml(item.device_code)}</div>
+                    <div class="feed-meta">${escapeHtml(item.name)} · ${escapeHtml(item.zone_name)}</div>
                 </div>
-                <div class="metric-value">${item.risk_score}</div>
+                <div class="metric-value">${escapeHtml(item.risk_score)}</div>
             </div>
         `).join("") || `<div class="metric-item"><div>暂无数据</div></div>`;
 
         document.getElementById("incident-status-list").innerHTML = (state.overview?.incident_status || []).map((item) => `
             <div class="metric-item">
-                <div class="feed-title">${item.status}</div>
-                <div class="metric-value">${item.total}</div>
+                <div class="feed-title">${escapeHtml(item.status)}</div>
+                <div class="metric-value">${escapeHtml(item.total)}</div>
             </div>
         `).join("") || `<div class="metric-item"><div>暂无数据</div></div>`;
 
@@ -337,22 +602,22 @@ document.addEventListener("DOMContentLoaded", () => {
             xAxis: {
                 type: "category",
                 data: daily.map((item) => item.date),
-                axisLine: { lineStyle: { color: "#8b7f72" } },
-                axisLabel: { color: "#5e6a70" },
+                axisLine: { lineStyle: { color: "#94a3b8" } },
+                axisLabel: { color: "#64748b" },
             },
             yAxis: {
                 type: "value",
                 axisLine: { show: false },
-                splitLine: { lineStyle: { color: "rgba(16,24,32,0.08)" } },
-                axisLabel: { color: "#5e6a70" },
+                splitLine: { lineStyle: { color: "rgba(15,23,42,0.08)" } },
+                axisLabel: { color: "#64748b" },
             },
             series: [{
                 type: "line",
                 smooth: true,
                 data: daily.map((item) => item.count),
-                lineStyle: { color: "#bf5b2c", width: 3 },
-                itemStyle: { color: "#bf5b2c" },
-                areaStyle: { color: "rgba(191,91,44,0.12)" },
+                lineStyle: { color: "#0f766e", width: 3 },
+                itemStyle: { color: "#0f766e" },
+                areaStyle: { color: "rgba(15,118,110,0.12)" },
             }],
         });
 
@@ -363,8 +628,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 type: "pie",
                 radius: ["44%", "74%"],
                 data: Object.entries(byType).map(([key, value]) => ({ name: labelType(key), value })),
-                label: { color: "#101820" },
-                color: ["#bf5b2c", "#1f7a63", "#d27a1d", "#b23b2a", "#8f8c88"],
+                label: { color: "#111827" },
+                color: ["#0f766e", "#2563eb", "#b45309", "#b91c1c", "#64748b"],
             }],
         });
     }
@@ -375,9 +640,9 @@ document.addEventListener("DOMContentLoaded", () => {
             <div class="feed-item">
                 <div>
                     <div class="feed-title">${labelType(item.violation_type)}</div>
-                    <div class="feed-meta">${item.description || ""}</div>
+                    <div class="feed-meta">${escapeHtml(item.description || "")}</div>
                 </div>
-                <div class="cell-code">${(item.timestamp || "").slice(11, 19)}</div>
+                <div class="cell-code">${escapeHtml((item.timestamp || "").slice(11, 19))}</div>
             </div>
         `).join("") || `<div class="feed-item"><div>暂无实时告警</div></div>`;
     }
@@ -385,12 +650,12 @@ document.addEventListener("DOMContentLoaded", () => {
     function renderDevices() {
         const rows = state.devices.map((device) => `
             <tr>
-                <td class="cell-code">${device.device_code}</td>
-                <td>${device.name}<div class="feed-meta">${device.location || "-"}</div></td>
-                <td>${device.zone_name || "-"}</td>
+                <td class="cell-code">${escapeHtml(device.device_code)}</td>
+                <td>${escapeHtml(device.name)}<div class="feed-meta">${escapeHtml(device.location || "-")}</div></td>
+                <td>${escapeHtml(device.zone_name || "-")}</td>
                 <td>${textStatus(device.status)}</td>
-                <td>${device.risk_score}</td>
-                <td>${device.last_heartbeat || "-"}</td>
+                <td>${escapeHtml(device.risk_score)}</td>
+                <td>${escapeHtml(device.last_heartbeat || "-")}</td>
                 <td>
                     <select class="mini-select" data-device-status="${device.id}">
                         <option value="online" ${device.status === "online" ? "selected" : ""}>online</option>
@@ -454,22 +719,22 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("device-runtime-summary").innerHTML = runtimeSummary.map((item) => `
             <div class="metric-item defense-metric-item">
                 <div>
-                    <div class="feed-title">${item.title}</div>
-                    <div class="feed-meta">${item.meta}</div>
+                    <div class="feed-title">${escapeHtml(item.title)}</div>
+                    <div class="feed-meta">${escapeHtml(item.meta)}</div>
                 </div>
-                <div class="metric-value defense-metric-value">${item.value}</div>
+                <div class="metric-value defense-metric-value">${escapeHtml(item.value)}</div>
             </div>
         `).join("");
 
         const rows = state.devices.map((device) => `
             <tr>
-                <td class="cell-code">${device.device_code}</td>
-                <td>${device.name}<div class="feed-meta">${device.location || "-"}</div></td>
-                <td>${device.zone_name || "-"}</td>
+                <td class="cell-code">${escapeHtml(device.device_code)}</td>
+                <td>${escapeHtml(device.name)}<div class="feed-meta">${escapeHtml(device.location || "-")}</div></td>
+                <td>${escapeHtml(device.zone_name || "-")}</td>
                 <td>${textStatus(device.status)}</td>
                 <td>${textStatus(device.runtime_status || "stopped")}<div class="feed-meta">${device.capture_open ? "capture open" : "capture closed"}</div></td>
-                <td>${device.risk_score}</td>
-                <td>${device.last_heartbeat || "-"}</td>
+                <td>${escapeHtml(device.risk_score)}</td>
+                <td>${escapeHtml(device.last_heartbeat || "-")}</td>
                 <td>
                     <select class="mini-select" data-device-status="${device.id}">
                         <option value="online" ${device.status === "online" ? "selected" : ""}>online</option>
@@ -482,6 +747,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         <button class="btn btn-secondary" data-device-save="${device.id}">保存</button>
                         <button class="btn btn-secondary" data-device-start="${device.id}">启动</button>
                         <button class="btn btn-secondary" data-device-stop="${device.id}">停止</button>
+                        <button class="btn btn-secondary" data-device-probe="${device.id}">测试</button>
                         <button class="btn btn-secondary" data-device-preview="${device.id}">预览</button>
                     </div>
                 </td>
@@ -526,7 +792,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     method: "POST",
                     body: JSON.stringify({ restart: true }),
                 });
-                await Promise.all([loadDevices(), loadAuditLogs()]);
+                await Promise.all([loadDevices(), loadVideoSummary(), loadAuditLogs()]);
             });
         });
 
@@ -540,7 +806,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     document.getElementById("device-preview-feed").src = "";
                     document.getElementById("device-preview-meta").textContent = "当前预览已停止，请重新选择运行中的设备";
                 }
-                await Promise.all([loadDevices(), loadAuditLogs()]);
+                await Promise.all([loadDevices(), loadVideoSummary(), loadAuditLogs()]);
             });
         });
 
@@ -550,8 +816,32 @@ document.addEventListener("DOMContentLoaded", () => {
             });
         });
 
+        document.querySelectorAll("[data-device-probe]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                await probeDevice(button.dataset.deviceProbe);
+            });
+        });
+
         if (state.selectedPreviewDeviceId) {
             setDevicePreview(state.selectedPreviewDeviceId, false);
+        }
+    }
+
+    async function probeDevice(deviceId) {
+        const device = state.devices.find((item) => String(item.id) === String(deviceId));
+        setProbeMessage(`正在测试 ${device?.device_code || deviceId} 的视频源...`);
+        try {
+            const data = await apiCall(`/api/platform/devices/${deviceId}/probe`, {
+                method: "POST",
+                body: JSON.stringify({ read_frame: true }),
+            });
+            const result = data.data || {};
+            const statusText = result.source_open
+                ? `视频源可用：${result.width || 0}x${result.height || 0}，FPS ${result.fps || 0}，读取帧 ${result.frame_read ? "成功" : "失败"}，耗时 ${result.elapsed_ms}ms`
+                : `视频源不可用：${result.source || ""}`;
+            setProbeMessage(statusText, result.source_open && result.frame_read ? "ok" : "warn");
+        } catch (error) {
+            setProbeMessage(`测试失败：${error.message}`, "danger");
         }
     }
 
@@ -569,7 +859,7 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
         if (forceReload || !feed.src) {
-            feed.src = `/api/platform/devices/${deviceId}/stream?t=${Date.now()}`;
+            feed.src = authUrl(`/api/platform/devices/${deviceId}/stream?t=${Date.now()}`);
         }
     }
 
@@ -579,22 +869,24 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!feed) return;
         if (!running) {
             feed.removeAttribute("src");
+            document.getElementById("monitor-empty")?.classList.remove("hidden");
             return;
         }
-        feed.src = `/video_feed?t=${Date.now()}`;
+        document.getElementById("monitor-empty")?.classList.add("hidden");
+        feed.src = authUrl(`/video_feed?t=${Date.now()}`);
     }
 
     function renderRules() {
         const rows = state.rules.map((rule) => `
             <tr>
-                <td class="cell-code">${rule.rule_code}</td>
-                <td>${rule.name}<div class="feed-meta">${rule.condition_summary}</div></td>
-                <td>${rule.category}</td>
+                <td class="cell-code">${escapeHtml(rule.rule_code)}</td>
+                <td>${escapeHtml(rule.name)}<div class="feed-meta">${escapeHtml(rule.condition_summary)}</div></td>
+                <td>${escapeHtml(rule.category)}</td>
                 <td>${severityTag(rule.severity)}</td>
-                <td>${rule.camera_scope}</td>
-                <td>${rule.zone_name || "-"}</td>
-                <td>${rule.priority}</td>
-                <td>${rule.hit_count}</td>
+                <td>${escapeHtml(rule.camera_scope)}</td>
+                <td>${escapeHtml(rule.zone_name || "-")}</td>
+                <td>${escapeHtml(rule.priority)}</td>
+                <td>${escapeHtml(rule.hit_count)}</td>
                 <td>
                     <select class="mini-select" data-rule-enabled="${rule.id}">
                         <option value="true" ${rule.enabled ? "selected" : ""}>enabled</option>
@@ -640,15 +932,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function renderIncidents() {
         const rows = state.incidents.map((incident) => {
-            const imageUrl = incident.image_path ? `/${String(incident.image_path).replace(/\\/g, "/")}` : "";
+            const imageUrl = safeAssetUrl(incident.image_path);
             return `
                 <tr>
-                    <td class="cell-code">${incident.incident_code}</td>
-                    <td>${incident.title}<div class="feed-meta">${incident.description || ""}</div></td>
+                    <td class="cell-code">${escapeHtml(incident.incident_code)}</td>
+                    <td>${escapeHtml(incident.title)}<div class="feed-meta">${escapeHtml(incident.description || "")}</div></td>
                     <td>${labelType(incident.violation_type)}</td>
                     <td>${severityTag(incident.severity)}</td>
-                    <td>${incident.source_device_code}</td>
-                    <td>${incident.zone_name || "-"}</td>
+                    <td>${escapeHtml(incident.source_device_code)}</td>
+                    <td>${escapeHtml(incident.zone_name || "-")}</td>
                     <td>
                         <select class="mini-select" data-incident-status="${incident.id}">
                             <option value="new" ${incident.status === "new" ? "selected" : ""}>new</option>
@@ -657,8 +949,8 @@ document.addEventListener("DOMContentLoaded", () => {
                             <option value="closed" ${incident.status === "closed" ? "selected" : ""}>closed</option>
                         </select>
                     </td>
-                    <td><input class="mini-input" data-incident-owner="${incident.id}" value="${incident.owner_name || ""}" placeholder="处理人"></td>
-                    <td><input class="mini-input" data-incident-note="${incident.id}" value="${incident.action_notes || ""}" placeholder="处理意见"></td>
+                    <td><input class="mini-input" data-incident-owner="${incident.id}" value="${escapeHtml(incident.owner_name || "")}" placeholder="处理人"></td>
+                    <td><input class="mini-input" data-incident-note="${incident.id}" value="${escapeHtml(incident.action_notes || "")}" placeholder="处理意见"></td>
                     <td>
                         ${imageUrl ? `<a href="${imageUrl}" target="_blank"><img src="${imageUrl}" class="archive-thumb" alt="snapshot"></a>` : "-"}
                     </td>
@@ -705,13 +997,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function renderHistory() {
         const rows = state.alerts.map((alert) => {
-            const imageUrl = alert.image_path ? `/${String(alert.image_path).replace(/\\/g, "/")}` : "";
+            const imageUrl = safeAssetUrl(alert.image_path);
             return `
                 <tr>
                     <td>${imageUrl ? `<a href="${imageUrl}" target="_blank"><img src="${imageUrl}" class="archive-thumb" alt="snapshot"></a>` : "-"}</td>
-                    <td>${alert.timestamp || "-"}</td>
+                    <td>${escapeHtml(alert.timestamp || "-")}</td>
                     <td>${labelType(alert.violation_type)}</td>
-                    <td>${alert.description || "-"}</td>
+                    <td>${escapeHtml(alert.description || "-")}</td>
                     <td>${severityTag(alert.severity || "medium")}</td>
                 </tr>
             `;
@@ -736,12 +1028,12 @@ document.addEventListener("DOMContentLoaded", () => {
     function renderAuditLogs() {
         const rows = state.auditLogs.map((item) => `
             <tr>
-                <td>${item.created_at || "-"}</td>
-                <td>${item.action_type}</td>
-                <td>${item.target_type}</td>
-                <td class="cell-code">${item.target_id}</td>
-                <td>${item.actor_name}</td>
-                <td>${item.detail_text || ""}</td>
+                <td>${escapeHtml(item.created_at || "-")}</td>
+                <td>${escapeHtml(item.action_type)}</td>
+                <td>${escapeHtml(item.target_type)}</td>
+                <td class="cell-code">${escapeHtml(item.target_id)}</td>
+                <td>${escapeHtml(item.actor_name)}</td>
+                <td>${escapeHtml(item.detail_text || "")}</td>
             </tr>
         `).join("");
 
@@ -785,6 +1077,32 @@ document.addEventListener("DOMContentLoaded", () => {
         await Promise.all([loadDevices(), loadOverviewData(), loadAuditLogs()]);
     }
 
+    async function probeDeviceSource() {
+        const source = document.getElementById("device-source").value.trim();
+        const button = document.getElementById("btn-probe-device-source");
+        if (!source) {
+            setProbeMessage("请先填写真实视频源，例如 RTSP / HTTP / 本机摄像头编号 0。", "warn");
+            return;
+        }
+        setProbeMessage("正在测试待新增设备的视频源...");
+        setButtonBusy(button, true, "测试中...");
+        try {
+            const data = await apiCall("/api/platform/video/probe", {
+                method: "POST",
+                body: JSON.stringify({ source, read_frame: true }),
+            });
+            const result = data.data || {};
+            const message = result.source_open
+                ? `视频源可用：${result.width || 0}x${result.height || 0}，FPS ${result.fps || 0}，读取帧 ${result.frame_read ? "成功" : "失败"}，耗时 ${result.elapsed_ms}ms`
+                : "视频源无法打开，请检查地址、账号密码、网络或摄像头占用状态。";
+            setProbeMessage(message, result.source_open && result.frame_read ? "ok" : "warn");
+        } catch (error) {
+            setProbeMessage(`视频源测试失败：${error.message}`, "danger");
+        } finally {
+            setButtonBusy(button, false);
+        }
+    }
+
     async function createRule() {
         const payload = {
             rule_code: document.getElementById("rule-code").value.trim(),
@@ -809,8 +1127,12 @@ document.addEventListener("DOMContentLoaded", () => {
     async function uploadFile(file) {
         const status = document.getElementById("detect-status");
         const output = document.getElementById("detect-output");
+        const selectButton = document.getElementById("btn-select-file");
         status.textContent = `正在分析 ${file.name} ...`;
         output.classList.add("hidden");
+        renderMetricList("detect-result-summary", []);
+        renderMetricList("detect-class-list", []);
+        setButtonBusy(selectButton, true, "识别中...");
 
         const formData = new FormData();
         formData.append("file", file);
@@ -825,67 +1147,248 @@ document.addEventListener("DOMContentLoaded", () => {
             const video = document.getElementById("result-video");
             const videoSrc = document.getElementById("result-video-src");
             const download = document.getElementById("btn-download");
+            const summary = data.summary || {};
+            const classCounts = summary.class_counts || [];
 
             output.classList.remove("hidden");
             status.textContent = "分析完成";
             info.textContent = data.type === "image"
                 ? `图片检测完成，共检测到 ${data.detections} 个目标。`
-                : `视频检测完成，共处理 ${data.frames} 帧，累计 ${data.detections} 次目标识别。`;
+                : `视频检测完成，共处理 ${data.frames} 帧，累计 ${data.detections} 次目标识别。${data.truncated ? " 视频较长，已按系统帧数上限截断。" : ""}`;
+            renderMetricList("detect-result-summary", [
+                { title: "源文件", value: summary.source_name || file.name, meta: formatBytes(summary.file_size_bytes || file.size) },
+                { title: "模型", value: summary.model_label || "-", meta: `阈值 ${summary.conf_threshold ?? "-"}` },
+                { title: "画面", value: `${summary.width || "-"} x ${summary.height || "-"}`, meta: data.type === "video" ? `${summary.fps || "-"} FPS / ${summary.processed_seconds || "-"} 秒` : "图片尺寸" },
+                { title: "处理耗时", value: `${summary.processing_seconds ?? "-"} 秒`, meta: data.truncated ? "已截断" : "完整处理" },
+            ]);
+            renderMetricList(
+                "detect-class-list",
+                classCounts.map((item) => ({
+                    title: item.label,
+                    value: item.count,
+                    meta: "识别类别统计",
+                })),
+                "未检测到目标类别"
+            );
 
             if (data.type === "image") {
-                image.src = `${data.output_url}?t=${Date.now()}`;
+                image.src = authUrl(`${data.output_url}?t=${Date.now()}`);
                 image.classList.remove("hidden");
                 video.classList.add("hidden");
             } else {
-                videoSrc.src = `${data.output_url}?t=${Date.now()}`;
+                videoSrc.src = authUrl(`${data.output_url}?t=${Date.now()}`);
                 video.load();
                 video.classList.remove("hidden");
                 image.classList.add("hidden");
             }
-            download.href = data.output_url;
+            download.href = authUrl(data.output_url);
         } catch (error) {
             status.textContent = `检测失败: ${error.message}`;
+        } finally {
+            document.getElementById("file-input").value = "";
+            setButtonBusy(selectButton, false);
+        }
+    }
+
+    function getReportDays() {
+        const value = Number(document.getElementById("ai-report-days")?.value || 7);
+        return Math.max(1, Math.min(value || 7, 30));
+    }
+
+    function newAISession() {
+        state.aiSessionId = `session-${Date.now()}`;
+        state.aiMessages = [];
+        sessionStorage.setItem("workshopAiSessionId", state.aiSessionId);
+        renderAIChat();
+        loadAISessions();
+    }
+
+    async function deleteCurrentAISession() {
+        const button = document.getElementById("btn-ai-delete-session");
+        setButtonBusy(button, true, "清空中...");
+        try {
+            await apiCall(`/api/ai/sessions/${encodeURIComponent(state.aiSessionId)}`, {
+                method: "DELETE",
+            });
+            state.aiMessages = [];
+            renderAIChat();
+            await loadAISessions();
+        } catch (error) {
+            appendAIMessage("assistant", `清空会话失败：${error.message}`);
+        } finally {
+            setButtonBusy(button, false);
+        }
+    }
+
+    function appendAIMessage(role, content = "") {
+        state.aiMessages.push({ role, content });
+        renderAIChat();
+        return state.aiMessages.length - 1;
+    }
+
+    function updateAIMessage(index, content) {
+        if (!state.aiMessages[index]) return;
+        state.aiMessages[index].content = content;
+        renderAIChat();
+    }
+
+    function renderAIChat() {
+        const output = document.getElementById("ai-output");
+        if (!output) return;
+        if (!state.aiMessages.length) {
+            output.innerHTML = `<div class="empty-state">当前会话暂无消息，可以直接提问或生成报告。</div>`;
+            return;
+        }
+        output.innerHTML = state.aiMessages.map((message) => `
+            <div class="chat-message ${message.role === "user" ? "user" : "assistant"}">
+                <div class="chat-role">${message.role === "user" ? "你" : "AI"}</div>
+                <div class="chat-content">${escapeHtml(message.content || "").replace(/\n/g, "<br>")}</div>
+            </div>
+        `).join("");
+        output.scrollTop = output.scrollHeight;
+    }
+
+    function renderAISessions(sessions) {
+        const list = document.getElementById("ai-session-list");
+        if (!list) return;
+        list.innerHTML = sessions.map((session) => `
+            <button class="session-item ${session.session_id === state.aiSessionId ? "active" : ""}" data-ai-session="${escapeHtml(session.session_id)}">
+                <span>${escapeHtml(session.preview || session.session_id)}</span>
+                <small>${escapeHtml(session.ts || "")}</small>
+            </button>
+        `).join("") || `<div class="empty-state compact">暂无历史会话</div>`;
+        document.querySelectorAll("[data-ai-session]").forEach((button) => {
+            button.addEventListener("click", () => loadAISessionMessages(button.dataset.aiSession));
+        });
+    }
+
+    async function streamPost(url, payload, onEvent) {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${state.token}`,
+            },
+            body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+            const body = await response.text();
+            throw new Error(body || `HTTP ${response.status}`);
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const events = buffer.split("\n\n");
+            buffer = events.pop() || "";
+            for (const eventText of events) {
+                const line = eventText.split("\n").find((item) => item.startsWith("data:"));
+                if (!line) continue;
+                const raw = line.slice(5).trim();
+                if (raw === "[DONE]") return;
+                onEvent(JSON.parse(raw));
+            }
         }
     }
 
     async function runAIQuery() {
-        const question = document.getElementById("ai-input").value.trim();
+        const input = document.getElementById("ai-input");
+        const question = input.value.trim();
         if (!question) return;
-        document.getElementById("ai-output").textContent = "AI 正在分析中...";
+        appendAIMessage("user", question);
+        input.value = "";
+        let answer = "";
+        const assistantIndex = appendAIMessage("assistant", "正在分析...");
         try {
-            const data = await apiCall("/api/ai/query", {
-                method: "POST",
-                body: JSON.stringify({ question }),
+            await streamPost("/api/ai/query/stream", { question, session_id: state.aiSessionId }, (event) => {
+                if (event.type === "status") {
+                    updateAIMessage(assistantIndex, event.message || "正在分析...");
+                } else if (event.type === "text") {
+                    answer += event.delta || "";
+                    updateAIMessage(assistantIndex, answer);
+                } else if (event.type === "table") {
+                    const tableText = `\n\n数据行：\n${JSON.stringify(event.rows || [], null, 2)}`;
+                    updateAIMessage(assistantIndex, `${answer}${tableText}`);
+                } else if (event.type === "citations") {
+                    const citations = (event.items || []).map((item) => `${item.id}: ${item.title}`).join("\n");
+                    updateAIMessage(assistantIndex, `${answer}\n\n引用：\n${citations}`);
+                } else if (event.type === "error") {
+                    updateAIMessage(assistantIndex, `请求失败：${event.message}`);
+                }
             });
-            document.getElementById("ai-output").textContent = JSON.stringify(data.data, null, 2);
+            await loadAISessions();
         } catch (error) {
-            document.getElementById("ai-output").textContent = `请求失败: ${error.message}`;
+            updateAIMessage(assistantIndex, `请求失败：${error.message}`);
+        }
+    }
+
+    async function runAIAgent() {
+        const input = document.getElementById("ai-input");
+        const task = input.value.trim();
+        if (!task) return;
+        appendAIMessage("user", task);
+        input.value = "";
+        const assistantIndex = appendAIMessage("assistant", "正在进行综合分析...");
+        try {
+            const data = await apiCall("/api/ai/agent/run", {
+                method: "POST",
+                body: JSON.stringify({ task, session_id: state.aiSessionId, use_rag: true, use_sql: true }),
+            });
+            updateAIMessage(assistantIndex, data.data?.final_answer || JSON.stringify(data.data, null, 2));
+            await loadAISessions();
+        } catch (error) {
+            updateAIMessage(assistantIndex, `综合分析失败：${error.message}`);
         }
     }
 
     async function runAIReport() {
-        document.getElementById("ai-output").textContent = "正在生成近 7 天分析报告...";
+        const days = getReportDays();
+        let report = "";
+        const assistantIndex = appendAIMessage("assistant", `正在生成近 ${days} 天安全报告...`);
         try {
-            const data = await apiCall("/api/ai/report", {
-                method: "POST",
-                body: JSON.stringify({ days: 7 }),
+            await streamPost("/api/ai/report/stream", { days, session_id: state.aiSessionId }, (event) => {
+                if (event.type === "text") {
+                    report += event.delta || "";
+                    updateAIMessage(assistantIndex, report);
+                } else if (event.type === "error") {
+                    updateAIMessage(assistantIndex, `报告生成失败：${event.message}`);
+                }
             });
-            document.getElementById("ai-output").textContent = data.data?.report || JSON.stringify(data.data, null, 2);
+            document.getElementById("ai-report-meta").textContent = `近 ${days} 天报告已生成。`;
+            await loadAISessions();
         } catch (error) {
-            document.getElementById("ai-output").textContent = `报告生成失败: ${error.message}`;
+            updateAIMessage(assistantIndex, `报告生成失败：${error.message}`);
+        }
+    }
+
+    async function sendAIReportToEmail() {
+        const days = getReportDays();
+        document.getElementById("ai-report-meta").textContent = "正在发送报告到邮箱...";
+        try {
+            await apiCall("/api/ai/report/email", {
+                method: "POST",
+                body: JSON.stringify({ days, session_id: state.aiSessionId }),
+            });
+            document.getElementById("ai-report-meta").textContent = "报告已发送到配置邮箱。";
+        } catch (error) {
+            document.getElementById("ai-report-meta").textContent = `邮箱发送失败：${error.message}`;
         }
     }
 
     async function sendAIReportToWeCom() {
-        document.getElementById("ai-output").textContent = "正在发送近 7 天 AI 报告到企业微信...";
+        const days = getReportDays();
+        document.getElementById("ai-report-meta").textContent = "正在发送报告到企业微信...";
         try {
-            const data = await apiCall("/api/ai/report/wecom", {
+            await apiCall("/api/ai/report/wecom", {
                 method: "POST",
-                body: JSON.stringify({ days: 7 }),
+                body: JSON.stringify({ days, session_id: state.aiSessionId }),
             });
-            document.getElementById("ai-output").textContent = `发送成功\n\n${data.data?.title || ""}\n\n${data.data?.report || ""}`;
+            document.getElementById("ai-report-meta").textContent = "报告已发送到企业微信。";
         } catch (error) {
-            document.getElementById("ai-output").textContent = `企业微信发送失败: ${error.message}`;
+            document.getElementById("ai-report-meta").textContent = `企业微信发送失败：${error.message}`;
         }
     }
 
@@ -897,7 +1400,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 <label class="radio-card ${model.current ? "active" : ""}">
                     <input type="radio" name="model-choice" value="${model.key}" ${model.current ? "checked" : ""} ${!model.exists ? "disabled" : ""}>
                     <div>
-                        <div>${model.label}</div>
+                        <div>${escapeHtml(model.label)}</div>
                         <div class="feed-meta">${model.exists ? "权重可用" : "权重文件缺失"}</div>
                     </div>
                 </label>
@@ -919,6 +1422,7 @@ document.addEventListener("DOMContentLoaded", () => {
             showError("settings-msg", data.message || "模型切换完成", 3000);
             syncLegacyMonitorFeed();
             await loadModels();
+            await loadSystemReadiness();
         } catch (error) {
             showError("settings-msg", `切换失败: ${error.message}`, 3000);
         }
@@ -970,7 +1474,7 @@ async function saveSettings() {
                 body: JSON.stringify(payload),
             });
             showError("settings-msg", data.message || "设置已保存", 2500);
-            await loadSettings();
+            await Promise.all([loadSettings(), loadSystemReadiness(), loadAIStatus(), loadVideoSummary()]);
         } catch (error) {
             showError("settings-msg", `保存失败: ${error.message}`, 3000);
         }
@@ -1001,6 +1505,7 @@ async function saveSettings() {
     }
 
     function setupCanvas() {
+        state.canvasReady = true;
         const canvas = document.getElementById("interaction-canvas");
         const image = document.getElementById("video-feed");
         const ctx = canvas.getContext("2d");
@@ -1027,11 +1532,11 @@ async function saveSettings() {
                 ctx.lineTo(point.x * canvas.width, point.y * canvas.height);
             });
             if (state.polygonPoints.length > 2) ctx.closePath();
-            ctx.strokeStyle = "#bf5b2c";
+            ctx.strokeStyle = "#0f766e";
             ctx.lineWidth = 2;
             ctx.stroke();
             if (state.polygonPoints.length > 2) {
-                ctx.fillStyle = "rgba(191,91,44,0.18)";
+                ctx.fillStyle = "rgba(15,118,110,0.18)";
                 ctx.fill();
             }
             state.polygonPoints.forEach((point) => drawPoint(point.x * canvas.width, point.y * canvas.height));
@@ -1054,4 +1559,13 @@ async function saveSettings() {
     const drawPolygon = () => window.drawPolygon?.();
 
     document.getElementById("btn-login").addEventListener("click", login);
+    if (state.token) {
+        loginOverlay.classList.remove("active");
+        appShell.classList.remove("hidden");
+        bootstrap().catch((error) => {
+            console.error("bootstrap failed", error);
+            clearSession();
+            showError("login-error", "登录已失效，请重新登录", 2500);
+        });
+    }
 });

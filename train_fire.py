@@ -15,13 +15,18 @@ from ultralytics import YOLO
 
 DATA_YAML = "D:/bishe/datasets/FASDD.v1i.yolov8/data.yaml"
 PREV_BEST = "runs/detect/runs/detect/fire_smoke_model/weights/best.pt"
-BASE_MODEL = PREV_BEST if os.path.exists(PREV_BEST) else "yolov8n.pt"
-EPOCHS = 80
-BATCH = 4
-IMG_SIZE = 640
+PRODUCTION_BEST = "models/fire_smoke.pt"
+BASE_MODEL = os.getenv(
+    "FIRE_BASE_MODEL",
+    PRODUCTION_BEST if os.path.exists(PRODUCTION_BEST) else PREV_BEST if os.path.exists(PREV_BEST) else "yolov8n.pt",
+)
+EPOCHS = int(os.getenv("FIRE_EPOCHS", "80"))
+BATCH = int(os.getenv("FIRE_BATCH", "4"))
+IMG_SIZE = int(os.getenv("FIRE_IMG_SIZE", "640"))
+FRACTION = float(os.getenv("FIRE_FRACTION", "1.0"))
 DEVICE = "0" if torch.cuda.is_available() else "cpu"
 PROJECT = "runs/detect"
-NAME = "fire_smoke_model_v2"
+NAME = os.getenv("FIRE_RUN_NAME", "fire_smoke_model_v2")
 OUTPUT_PT = "models/fire_smoke.pt"
 
 
@@ -33,6 +38,7 @@ def main():
     print(f"  device  : {'GPU (CUDA)' if DEVICE == '0' else 'CPU'}")
     print(f"  epochs  : {EPOCHS}")
     print(f"  imgsz   : {IMG_SIZE}")
+    print(f"  fraction: {FRACTION}")
     print("=" * 60)
 
     model = YOLO(BASE_MODEL)
@@ -48,6 +54,7 @@ def main():
         exist_ok=True,
         cos_lr=True,
         patience=20,
+        fraction=FRACTION,
         fliplr=0.5,
         degrees=5.0,
         hsv_h=0.015,

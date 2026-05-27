@@ -99,9 +99,12 @@
                         <h2>实时监控与电子围栏</h2>
                         <p>支持视频流监控、手工围栏配置与告警联动。</p>
                     </div>
+                    <button id="btn-refresh-video" class="btn btn-secondary">刷新视频状态</button>
                 </div>
+                <div id="video-summary-grid" class="kpi-grid compact"></div>
                 <div class="monitor-grid">
                     <div class="panel monitor-panel">
+                        <div id="monitor-empty" class="monitor-empty">暂无运行中的视频流，请在设备中心启动摄像头。</div>
                         <img id="video-feed" alt="live monitor feed">
                         <canvas id="interaction-canvas"></canvas>
                         <div class="floating-tools">
@@ -129,6 +132,7 @@
                         <h2>摄像头与边缘设备台账</h2>
                         <p>维护设备接入、状态、区域归属和风险评分。</p>
                     </div>
+                    <button id="btn-refresh-devices" class="btn btn-secondary">刷新设备</button>
                 </div>
                 <div class="split-layout">
                     <div class="panel form-panel">
@@ -143,7 +147,10 @@
                             <input id="device-risk" class="text-input" placeholder="风险分数 0-100">
                             <textarea id="device-notes" class="text-area" placeholder="设备备注"></textarea>
                         </div>
-                        <button id="btn-add-device" class="btn btn-primary">写入设备台账</button>
+                        <div class="row-actions">
+                            <button id="btn-add-device" class="btn btn-primary">写入设备台账</button>
+                            <button id="btn-probe-device-source" class="btn btn-secondary">测试视频源</button>
+                        </div>
                     </div>
                     <div class="panel">
                         <div class="panel-title">设备列表</div>
@@ -152,11 +159,12 @@
                 </div>
                 <div class="split-layout device-runtime-layout">
                     <div class="panel">
-                        <div class="panel-title">澶氳矾杩愯鎬佷笌棰勮</div>
+                        <div class="panel-title">多路运行态与预览</div>
                         <div id="device-runtime-summary" class="metric-list"></div>
+                        <div id="device-probe-result" class="probe-result">选择设备后可测试视频源连通性。</div>
                     </div>
                     <div class="panel">
-                        <div class="panel-title">褰撳墠棰勮</div>
+                        <div class="panel-title">当前预览</div>
                         <div id="device-preview-meta" class="feed-meta">选择一台已启动的真实设备后，在这里预览独立视频流</div>
                         <div class="device-preview-frame">
                             <img id="device-preview-feed" alt="device preview">
@@ -217,7 +225,7 @@
                         <h2>告警档案与抓拍留痕</h2>
                         <p>展示历史告警、截图和基本上下文信息。</p>
                     </div>
-                    <a href="/api/export-alerts" class="btn btn-secondary">导出 CSV</a>
+                    <a id="btn-export-alerts" href="/api/export-alerts" class="btn btn-secondary">导出 CSV</a>
                 </div>
                 <div id="history-table" class="panel table-shell"></div>
             </section>
@@ -230,6 +238,7 @@
                         <p>上传图片或视频，输出带标注的检测结果文件。</p>
                     </div>
                 </div>
+                <div id="detect-summary-grid" class="kpi-grid compact"></div>
                 <div class="split-layout">
                     <div id="upload-zone" class="panel upload-zone">
                         <div class="upload-mark">AI</div>
@@ -242,6 +251,8 @@
                         <div id="detect-status" class="detect-status">等待上传文件</div>
                         <div id="detect-output" class="hidden">
                             <div id="detect-info" class="detect-info"></div>
+                            <div id="detect-result-summary" class="metric-list"></div>
+                            <div id="detect-class-list" class="metric-list"></div>
                             <img id="result-image" class="result-image hidden" alt="检测结果">
                             <video id="result-video" class="result-video hidden" controls>
                                 <source id="result-video-src" src="" type="video/mp4">
@@ -257,28 +268,45 @@
                     <div>
                         <div class="page-kicker">AI Analyst</div>
                         <h2>AI 分析与自动报告</h2>
-                        <p>支持自然语言查询和基于统计数据的自动安全报告。</p>
+                        <p>连续追问、告警统计、知识检索、自动报告和消息推送统一处理。</p>
                     </div>
+                    <button id="btn-ai-new-session" class="btn btn-secondary">新建会话</button>
                 </div>
-                <div class="split-layout">
-                    <div class="panel">
-                        <div class="panel-title">快速提问</div>
+                <div id="ai-status-grid" class="kpi-grid compact"></div>
+                <div class="ai-layout">
+                    <div class="panel ai-sidebar">
+                        <div class="panel-title">会话</div>
+                        <div id="ai-session-list" class="session-list"></div>
+                        <button id="btn-ai-refresh-sessions" class="btn btn-secondary btn-block">刷新会话</button>
+                        <button id="btn-ai-delete-session" class="btn btn-secondary btn-block">清空当前会话</button>
+                    </div>
+                    <div class="panel ai-chat-panel">
+                        <div class="panel-title">分析对话</div>
+                        <div id="ai-output" class="ai-output chat-log">等待请求...</div>
                         <div class="chip-row">
                             <button class="chip" data-q="最近7天哪类违规最多？">7天违规排行</button>
                             <button class="chip" data-q="显示最新10条告警记录">最新10条</button>
                             <button class="chip" data-q="统计各类型违规数量">类型统计</button>
                             <button class="chip" data-q="最近7天每天的违规数量趋势">7天趋势</button>
                         </div>
-                        <textarea id="ai-input" class="text-area tall" placeholder="输入查询问题，例如：本周最危险的区域是什么？"></textarea>
+                        <textarea id="ai-input" class="text-area ai-input" placeholder="输入查询问题，例如：本周最危险的区域是什么？"></textarea>
                         <div class="row-actions">
-                        <button id="btn-ai-ask" class="btn btn-primary">发送问题</button>
-                        <button id="btn-ai-report" class="btn btn-secondary">生成 7 天报告</button>
-                        <button id="btn-ai-report-wecom" class="btn btn-secondary">报告发企业微信</button>
+                            <button id="btn-ai-ask" class="btn btn-primary">发送问题</button>
+                            <button id="btn-ai-agent" class="btn btn-secondary">综合分析</button>
+                        </div>
                     </div>
-                </div>
-                    <div class="panel">
-                        <div class="panel-title">AI 输出结果</div>
-                        <div id="ai-output" class="ai-output">等待请求...</div>
+                    <div class="panel ai-report-panel">
+                        <div class="panel-title">自动报告</div>
+                        <div class="range-row">
+                            <label for="ai-report-days">报告天数</label>
+                            <input id="ai-report-days" class="text-input" type="number" min="1" max="30" value="7">
+                        </div>
+                        <div class="row-actions vertical">
+                            <button id="btn-ai-report" class="btn btn-primary">生成报告</button>
+                            <button id="btn-ai-report-email" class="btn btn-secondary">发送邮箱</button>
+                            <button id="btn-ai-report-wecom" class="btn btn-secondary">发送企业微信</button>
+                        </div>
+                        <div id="ai-report-meta" class="probe-result">报告会基于告警、趋势和处置数据生成。</div>
                     </div>
                 </div>
             </section>
@@ -289,6 +317,18 @@
                         <div class="page-kicker">Ops Settings</div>
                         <h2>系统参数与审计追踪</h2>
                         <p>维护模型切换、阈值配置、通知邮箱，并查看平台操作留痕。</p>
+                    </div>
+                    <button id="btn-refresh-readiness" class="btn btn-secondary">刷新上线自检</button>
+                </div>
+                <div id="readiness-summary-grid" class="kpi-grid compact"></div>
+                <div class="readiness-layout">
+                    <div class="panel">
+                        <div class="panel-title">上线自检</div>
+                        <div id="readiness-check-list" class="check-list"></div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">待处理项</div>
+                        <div id="readiness-action-list" class="metric-list"></div>
                     </div>
                 </div>
                 <div class="split-layout">
@@ -307,17 +347,17 @@
                         <input id="setting-wecom-mentions" class="text-input" placeholder="提醒手机号，多个用逗号分隔">
                         <label class="check-row">
                             <input id="setting-report-enabled" type="checkbox">
-                            <span>姣忔棩瀹氭椂鎺ㄩ€丄I 鎶ュ憡鍒颁紒涓氬井淇?/span>
+                            <span>每日定时推送 AI 报告到企业微信</span>
                         </label>
                         <div class="range-row">
-                            <label for="setting-report-time">鎺ㄩ€佹椂闂?/label>
+                            <label for="setting-report-time">推送时间</label>
                             <input id="setting-report-time" class="text-input" type="time" value="09:00">
                         </div>
                         <div class="range-row">
-                            <label for="setting-report-days">鎶ュ憡鏁版嵁鑼冨洿锛堝ぉ锛?/label>
+                            <label for="setting-report-days">报告数据范围（天）</label>
                             <input id="setting-report-days" class="text-input" type="number" min="1" max="30" value="1">
                         </div>
-                        <input id="setting-callback-url" class="text-input" placeholder="浼佷笟寰俊鍥炶皟鍦板潃" readonly>
+                        <input id="setting-callback-url" class="text-input" placeholder="企业微信回调地址" readonly>
                         <div class="range-row">
                             <label for="setting-conf">置信度阈值</label>
                             <input id="setting-conf" type="range" min="0.1" max="0.9" step="0.1" value="0.3">

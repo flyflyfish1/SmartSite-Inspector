@@ -70,6 +70,57 @@ python app.py
 
 浏览器访问 [http://localhost:8000](http://localhost:8000)，默认账号：`admin` / `admin123`（可在 `.env` 修改）。
 
+## 生产部署
+
+上线前先把 `.env` 中这些值改成真实配置：
+
+- `APP_ENV=production`
+- `API_TOKEN`：24 位以上强随机字符串
+- `ADMIN_USERNAME` / `ADMIN_PASSWORD`：不要使用默认账号密码
+- `DB_HOST` / `DB_USER` / `DB_PASSWORD` / `DB_NAME`：生产 MySQL
+- `WORKSHOP_MODEL_PATH`：训练好的安全帽/工服检测模型路径
+- `EMAIL_*` 或 `WECOM_*`：至少配置一种告警通道
+
+执行上线前检查：
+
+```bash
+# Windows
+.\.venv\Scripts\python.exe scripts\production_check.py
+
+# Linux / macOS
+python scripts/production_check.py
+```
+
+如果检查提示仍在使用默认 `API_TOKEN` 或 `ADMIN_PASSWORD`，可以先生成生产密钥：
+
+```bash
+# Windows
+.\.venv\Scripts\python.exe scripts\init_production_env.py --env-file .env
+
+# Linux / macOS
+python scripts/init_production_env.py --env-file .env
+```
+
+脚本会先备份 `.env`，然后写入 `APP_ENV=production`、强随机 `API_TOKEN`、强随机 `ADMIN_PASSWORD` 和登录限流参数。管理员密码只会在终端显示一次，请立即保存到密码管理器。需要查看 API Token 时再追加 `--show-token`。
+
+检查通过后启动服务：
+
+```bash
+# Windows
+.\.venv\Scripts\python.exe -m uvicorn app:app --host 0.0.0.0 --port 8000 --workers 1
+
+# Linux / macOS
+python -m uvicorn app:app --host 0.0.0.0 --port 8000 --workers 1
+```
+
+健康检查端点：
+
+- `GET /healthz`：进程存活检查，不依赖数据库和模型
+- `GET /readyz`：上线就绪检查，会验证数据库和当前模型文件
+- `GET /api/system/readiness`：登录后可查看完整上线自检，包括凭据、存储、AI、通知、视频和基础数据
+
+生产环境建议放在 Nginx / Caddy 等反向代理后面，启用 HTTPS，并限制仅内网或可信域名访问后台。实时视频流、离线检测、模型切换和 CSV 导出都已经走登录后的 token 鉴权；登录接口默认启用 `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECONDS` 限流。
+
 ## 训练自定义模型
 
 ```bash
@@ -79,6 +130,30 @@ python train_improved.py
 # 训练烟火检测模型（FASDD 数据集）
 python train_fire.py
 ```
+
+训练前后可以跑模型质量门禁：
+
+```bash
+.\.venv\Scripts\python.exe scripts\model_quality_gate.py --json-output tmp\model_quality_report.json
+```
+
+当前门禁会分别检查：
+
+- 安全帽/工服模型：`runs/detect/workshop_safety_model6/weights/best.pt`
+- 烟火模型：`models/fire_smoke.pt`
+
+烟火模型续训支持环境变量覆盖，便于在显存不足或想先小批量试跑时调整：
+
+```powershell
+$env:FIRE_EPOCHS="80"
+$env:FIRE_BATCH="4"
+$env:FIRE_IMG_SIZE="640"
+$env:FIRE_FRACTION="1.0"
+$env:FIRE_RUN_NAME="fire_smoke_model_v2"
+.\.venv\Scripts\python.exe train_fire.py
+```
+
+训练完成后脚本会把最佳权重复制到 `models/fire_smoke.pt`，实时检测模块会优先加载这个烟火深度学习模型。
 
 ## 常见错误
 

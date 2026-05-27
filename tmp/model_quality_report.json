@@ -1,0 +1,100 @@
+{
+  "status": "insufficient",
+  "models": [
+    {
+      "name": "safety",
+      "status": "pass",
+      "epochs": 200,
+      "results_path": "D:\\bishe\\runs\\detect\\workshop_safety_model6\\results.csv",
+      "weights_path": "D:\\bishe\\runs\\detect\\workshop_safety_model6\\weights\\best.pt",
+      "weights_exists": true,
+      "metrics": {
+        "metrics/mAP50(B)": {
+          "last": 0.97046,
+          "best": 0.97059
+        },
+        "metrics/recall(B)": {
+          "last": 0.93196,
+          "best": 0.93463
+        },
+        "metrics/mAP50-95(B)": {
+          "last": 0.79085,
+          "best": 0.79085
+        }
+      },
+      "thresholds": {
+        "metrics/mAP50(B)": 0.95,
+        "metrics/recall(B)": 0.9,
+        "metrics/mAP50-95(B)": 0.75
+      },
+      "failures": []
+    },
+    {
+      "name": "fire_smoke",
+      "status": "insufficient",
+      "epochs": 50,
+      "results_path": "D:\\bishe\\runs\\detect\\runs\\detect\\fire_smoke_model\\results.csv",
+      "weights_path": "D:\\bishe\\models\\fire_smoke.pt",
+      "weights_exists": true,
+      "metrics": {
+        "metrics/mAP50(B)": {
+          "last": 0.75072,
+          "best": 0.75072
+        },
+        "metrics/recall(B)": {
+          "last": 0.65343,
+          "best": 0.65343
+        },
+        "metrics/mAP50-95(B)": {
+          "last": 0.48211,
+          "best": 0.48211
+        }
+      },
+      "thresholds": {
+        "metrics/mAP50(B)": 0.85,
+        "metrics/recall(B)": 0.8,
+        "metrics/mAP50-95(B)": 0.55
+      },
+      "failures": [
+        {
+          "metric": "metrics/mAP50(B)",
+          "best": 0.75072,
+          "threshold": 0.85
+        },
+        {
+          "metric": "metrics/recall(B)",
+          "best": 0.65343,
+          "threshold": 0.8
+        },
+        {
+          "metric": "metrics/mAP50-95(B)",
+          "best": 0.48211,
+          "threshold": 0.55
+        }
+      ]
+    }
+  ],
+  "recommendations": [
+    {
+      "model": "fire_smoke",
+      "action": "continue_training",
+      "reason": [
+        {
+          "metric": "metrics/mAP50(B)",
+          "best": 0.75072,
+          "threshold": 0.85
+        },
+        {
+          "metric": "metrics/recall(B)",
+          "best": 0.65343,
+          "threshold": 0.8
+        },
+        {
+          "metric": "metrics/mAP50-95(B)",
+          "best": 0.48211,
+          "threshold": 0.55
+        }
+      ]
+    }
+  ]
+}

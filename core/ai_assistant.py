@@ -224,6 +224,22 @@ def get_sessions(limit: int = 20):
         return []
 
 
+def delete_ai_session(session_id: str) -> bool:
+    try:
+        _ensure_memory_support()
+        conn = _get_db_conn()
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM ai_chat_messages WHERE session_id = %s", (session_id,))
+            message_count = cur.rowcount
+            cur.execute("DELETE FROM ai_session_state WHERE session_id = %s", (session_id,))
+            cur.execute("DELETE FROM ai_long_term_memories WHERE session_id = %s", (session_id,))
+        conn.commit()
+        conn.close()
+        return message_count > 0
+    except Exception:
+        return False
+
+
 def get_ai_chat_logs(limit: int = 50):
     try:
         _ensure_ai_chat_table()
@@ -622,13 +638,14 @@ def natural_language_query(
     )
 
 
-def _get_report_data() -> dict:
+def _get_report_data(date_range_days: int = 7) -> dict:
     try:
         conn = _get_db_conn()
         today = datetime.date.today()
-        week_ago = today - datetime.timedelta(days=7)
+        safe_days = max(1, min(int(date_range_days or 7), 30))
+        start_day = today - datetime.timedelta(days=safe_days)
         with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) AS total FROM alerts WHERE timestamp >= %s", (week_ago,))
+            cur.execute("SELECT COUNT(*) AS total FROM alerts WHERE timestamp >= %s", (start_day,))
             total = cur.fetchone()["total"]
             cur.execute(
                 """
@@ -638,7 +655,7 @@ def _get_report_data() -> dict:
                 GROUP BY violation_type
                 ORDER BY cnt DESC
                 """,
-                (week_ago,),
+                (start_day,),
             )
             by_type = cur.fetchall() or []
             cur.execute(
@@ -649,7 +666,7 @@ def _get_report_data() -> dict:
                 GROUP BY DATE(timestamp)
                 ORDER BY day
                 """,
-                (week_ago,),
+                (start_day,),
             )
             daily = cur.fetchall() or []
             cur.execute(
@@ -663,7 +680,8 @@ def _get_report_data() -> dict:
             recent = cur.fetchall() or []
         conn.close()
         return {
-            "period": f"{week_ago} ~ {today}",
+            "period": f"{start_day} ~ {today}",
+            "days": safe_days,
             "total": total,
             "by_type": _serialize_rows(by_type),
             "daily": _serialize_rows(daily),
@@ -676,7 +694,8 @@ def _get_report_data() -> dict:
 def generate_report(date_range_days: int = 7) -> dict:
     if not is_llm_available():
         return {"error": "OPENAI_API_KEY 未配置，或 openai 不可用"}
-    data = _get_report_data()
+    safe_days = max(1, min(int(date_range_days or 7), 30))
+    data = _get_report_data(safe_days)
     if "error" in data:
         return data
     try:
@@ -693,7 +712,7 @@ def generate_report(date_range_days: int = 7) -> dict:
                 {
                     "role": "user",
                     "content": (
-                        f"请基于最近 {date_range_days} 天的数据生成报告：\n\n"
+                        f"请基于最近 {safe_days} 天的数据生成报告：\n\n"
                         f"{json.dumps(data, ensure_ascii=False, indent=2)}"
                     ),
                 },

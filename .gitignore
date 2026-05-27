@@ -16,6 +16,7 @@ runs/
 alerts/
 uploads/
 outputs/
+tmp/*.log
 
 # ── 敏感配置（只提交 .env.example）──
 .env
