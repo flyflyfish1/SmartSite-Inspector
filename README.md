@@ -119,6 +119,17 @@ python -m uvicorn app:app --host 0.0.0.0 --port 8000 --workers 1
 - `GET /readyz`：上线就绪检查，会验证数据库和当前模型文件
 - `GET /api/system/readiness`：登录后可查看完整上线自检，包括凭据、存储、AI、通知、视频和基础数据
 
+完整业务链路验收：
+
+```bash
+# Windows
+.\.venv\Scripts\python.exe scripts\delivery_e2e_check.py --base-url http://127.0.0.1:8012 --json-output tmp\delivery_e2e_report.json
+```
+
+脚本会验证登录、系统自检、模型治理、离线识别、告警/事件、审核闭环、AI 问答、AI 报告和多轮会话，并输出结构化验收报告。
+
+默认会以本地可用链路运行 AI 问答与报告，确保离线或受限网络环境也能稳定通过验收；如需启用远程大模型增强，请显式设置 `AI_REMOTE_ENABLED=1`，并同时提供可用的 `OPENAI_API_KEY` / `OPENAI_BASE_URL`。
+
 生产环境建议放在 Nginx / Caddy 等反向代理后面，启用 HTTPS，并限制仅内网或可信域名访问后台。实时视频流、离线检测、模型切换和 CSV 导出都已经走登录后的 token 鉴权；登录接口默认启用 `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_SECONDS` 限流。
 
 ## 训练自定义模型

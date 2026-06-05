@@ -90,6 +90,32 @@
                         <div id="incident-status-list" class="metric-list"></div>
                     </div>
                 </div>
+                <div class="hero-grid lower-grid">
+                    <div class="panel span-7">
+                        <div class="panel-title">交付链路与答辩要点</div>
+                        <div id="defense-summary-grid" class="kpi-grid compact"></div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">业务链路</div>
+                            <div id="defense-workflow" class="check-list"></div>
+                        </div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">答辩要点</div>
+                            <div id="defense-talking-points" class="metric-list"></div>
+                        </div>
+                    </div>
+                    <div class="panel span-5">
+                        <div class="panel-title">风险分析与班组评分</div>
+                        <div id="risk-intelligence-kpis" class="kpi-grid compact"></div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">班组安全评分</div>
+                            <div id="team-safety-list" class="metric-list"></div>
+                        </div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">趋势异常</div>
+                            <div id="risk-anomaly-list" class="metric-list"></div>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <section id="page-monitor" class="page">
@@ -216,6 +242,57 @@
                     <div class="panel-title">事件工单列表</div>
                     <div id="incidents-table" class="table-shell"></div>
                 </div>
+                <div class="incident-workbench-grid">
+                    <div class="panel">
+                        <div class="panel-title">闭环工作台</div>
+                        <div id="incident-detail-summary" class="probe-result">选择一条事件后，这里会展示整改建议、审核状态和闭环动作。</div>
+                        <div class="row-actions">
+                            <button id="btn-incident-refresh-suggestion" class="btn btn-secondary">刷新整改建议</button>
+                            <button id="btn-incident-review-approve" class="btn btn-secondary">审核通过</button>
+                            <button id="btn-incident-review-reject" class="btn btn-secondary">审核驳回</button>
+                            <button id="btn-incident-sync-corrective" class="btn btn-secondary">生成整改任务</button>
+                            <button id="btn-incident-sync-verification" class="btn btn-secondary">生成复核任务</button>
+                            <button id="btn-incident-sync-dispatch" class="btn btn-secondary">生成调度建议</button>
+                        </div>
+                        <div id="incident-closure-kpis" class="kpi-grid compact incident-kpi-grid"></div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">事件时间线</div>
+                            <div id="incident-timeline" class="check-list"></div>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">责任链与闭环闸门</div>
+                        <div id="incident-accountability-chain" class="metric-list"></div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">待复核队列</div>
+                            <div id="incident-review-queue" class="metric-list"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="incident-workbench-grid">
+                    <div class="panel">
+                        <div class="panel-title">整改与复核</div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">整改任务</div>
+                            <div id="incident-corrective-table" class="table-shell"></div>
+                        </div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">复核任务</div>
+                            <div id="incident-verification-table" class="table-shell"></div>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">调度与责任追踪</div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">调度建议</div>
+                            <div id="incident-dispatch-table" class="table-shell"></div>
+                        </div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">责任升级</div>
+                            <div id="incident-escalation-table" class="table-shell"></div>
+                        </div>
+                    </div>
+                </div>
             </section>
 
             <section id="page-history" class="page">
@@ -336,6 +413,7 @@
                         <div class="panel-title">运行参数</div>
                         <div id="model-list" class="stack-list"></div>
                         <button id="btn-switch-model" class="btn btn-secondary">切换检测模型</button>
+                        <button id="btn-sync-model-registry" class="btn btn-secondary">同步模型注册表</button>
                         <input id="setting-email" class="text-input" placeholder="通知邮箱">
                         <input id="setting-wecom-corp-id" class="text-input" placeholder="企业微信 CorpID">
                         <input id="setting-wecom-agent-id" class="text-input" placeholder="企业微信 AgentID">
@@ -370,6 +448,48 @@
                     <div class="panel">
                         <div class="panel-title">最近审计日志</div>
                         <div id="audit-table" class="table-shell"></div>
+                    </div>
+                </div>
+                <div class="governance-layout">
+                    <div class="panel">
+                        <div class="panel-title">模型治理</div>
+                        <div id="governance-kpis" class="kpi-grid compact"></div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">版本发布记录</div>
+                            <div id="rollout-events-table" class="table-shell"></div>
+                        </div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">发布评审</div>
+                            <div id="release-reviews-table" class="table-shell"></div>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-title">运行健康与维护</div>
+                        <div id="maintenance-health-list" class="check-list"></div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">维护动作</div>
+                            <div class="row-actions">
+                                <button id="btn-maintenance-preview" class="btn btn-secondary">维护预演</button>
+                                <button id="btn-maintenance-sync-incidents" class="btn btn-secondary">补齐历史事件</button>
+                                <button id="btn-run-overdue-scan" class="btn btn-secondary">运行超时扫描</button>
+                                <button id="btn-run-cross-camera-scan" class="btn btn-secondary">运行跨镜头聚类</button>
+                                <button id="btn-run-accountability-scan" class="btn btn-secondary">运行责任追踪</button>
+                                <button id="btn-snapshot-team-score" class="btn btn-secondary">生成班组快照</button>
+                            </div>
+                            <div id="maintenance-result" class="probe-result">这里会显示维护执行结果与风险扫描输出。</div>
+                        </div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">区域责任映射</div>
+                            <div id="zone-responsibility-table" class="table-shell"></div>
+                        </div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">跨镜头关联事件</div>
+                            <div id="cross-camera-table" class="table-shell"></div>
+                        </div>
+                        <div class="detail-section">
+                            <div class="panel-subtitle">班组历史评分</div>
+                            <div id="team-score-history-table" class="table-shell"></div>
+                        </div>
                     </div>
                 </div>
             </section>

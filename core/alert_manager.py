@@ -64,6 +64,58 @@ class AlertManager:
         except Exception:
             return False
 
+    def _ensure_zone_responsibility_schema(self):
+        try:
+            conn = self._get_conn()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS zone_responsibility_profiles (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        zone_name VARCHAR(128) NOT NULL UNIQUE,
+                        team_name VARCHAR(128) DEFAULT '',
+                        owner_name VARCHAR(128) DEFAULT '',
+                        deputy_owner VARCHAR(128) DEFAULT '',
+                        owner_phone VARCHAR(64) DEFAULT '',
+                        owner_wecom_userid VARCHAR(128) DEFAULT '',
+                        escalation_contact VARCHAR(128) DEFAULT '',
+                        notify_enabled TINYINT(1) NOT NULL DEFAULT 1,
+                        urgent_notify_enabled TINYINT(1) NOT NULL DEFAULT 1,
+                        notes TEXT,
+                        created_at DATETIME NOT NULL,
+                        updated_at DATETIME NOT NULL
+                    )
+                    """
+                )
+                self._exec_quiet(
+                    cur,
+                    """
+                    ALTER TABLE incident_cases
+                    ADD COLUMN responsible_team VARCHAR(128) DEFAULT ''
+                    AFTER owner_name
+                    """,
+                )
+                self._exec_quiet(
+                    cur,
+                    """
+                    ALTER TABLE incident_cases
+                    ADD COLUMN owner_phone VARCHAR(64) DEFAULT ''
+                    AFTER responsible_team
+                    """,
+                )
+                self._exec_quiet(
+                    cur,
+                    """
+                    ALTER TABLE incident_cases
+                    ADD COLUMN owner_wecom_userid VARCHAR(128) DEFAULT ''
+                    AFTER owner_phone
+                    """,
+                )
+            conn.commit()
+            conn.close()
+        except Exception as exc:
+            print(f"[DB] ensure zone responsibility schema failed: {exc}")
+
     def _should_skip_startup_bootstrap(self) -> bool:
         if os.getenv("ENABLE_STARTUP_SCHEMA_INIT", "0") == "1":
             return False
@@ -226,6 +278,25 @@ class AlertManager:
                 )
                 cur.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS zone_responsibility_profiles (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        zone_name VARCHAR(128) NOT NULL UNIQUE,
+                        team_name VARCHAR(128) DEFAULT '',
+                        owner_name VARCHAR(128) DEFAULT '',
+                        deputy_owner VARCHAR(128) DEFAULT '',
+                        owner_phone VARCHAR(64) DEFAULT '',
+                        owner_wecom_userid VARCHAR(128) DEFAULT '',
+                        escalation_contact VARCHAR(128) DEFAULT '',
+                        notify_enabled TINYINT(1) NOT NULL DEFAULT 1,
+                        urgent_notify_enabled TINYINT(1) NOT NULL DEFAULT 1,
+                        notes TEXT,
+                        created_at DATETIME NOT NULL,
+                        updated_at DATETIME NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS rules (
                         id INT AUTO_INCREMENT PRIMARY KEY,
                         rule_code VARCHAR(64) NOT NULL UNIQUE,
@@ -268,6 +339,30 @@ class AlertManager:
                             ON DELETE SET NULL
                     )
                     """
+                )
+                self._exec_quiet(
+                    cur,
+                    """
+                    ALTER TABLE incident_cases
+                    ADD COLUMN responsible_team VARCHAR(128) DEFAULT ''
+                    AFTER owner_name
+                    """,
+                )
+                self._exec_quiet(
+                    cur,
+                    """
+                    ALTER TABLE incident_cases
+                    ADD COLUMN owner_phone VARCHAR(64) DEFAULT ''
+                    AFTER responsible_team
+                    """,
+                )
+                self._exec_quiet(
+                    cur,
+                    """
+                    ALTER TABLE incident_cases
+                    ADD COLUMN owner_wecom_userid VARCHAR(128) DEFAULT ''
+                    AFTER owner_phone
+                    """,
                 )
                 self._exec_quiet(
                     cur,
@@ -916,6 +1011,8 @@ class AlertManager:
                 resource_total = int((cur.fetchone() or {}).get("total") or 0)
                 cur.execute("SELECT COUNT(*) AS total FROM rules")
                 rule_total = int((cur.fetchone() or {}).get("total") or 0)
+                cur.execute("SELECT COUNT(*) AS total FROM zone_responsibility_profiles")
+                zone_profile_total = int((cur.fetchone() or {}).get("total") or 0)
 
                 now = _now()
                 if device_total == 0:
@@ -998,6 +1095,52 @@ class AlertManager:
                                 enabled,
                                 hit_count,
                             ) in rules
+                        ],
+                    )
+
+                if zone_profile_total == 0:
+                    zone_profiles = [
+                        ("Helmet Zone", "PPE 一班", "张强", "李敏", "13800001001", "ppe_lead_a", "安全主管王工", 1, 1, "负责安全帽与劳保规范整改"),
+                        ("Assembly Area", "装配二班", "赵磊", "陈晨", "13800001002", "assembly_lead_b", "生产主管刘工", 1, 1, "负责工服与装配区域作业规范"),
+                        ("Fire Zone", "热作业应急组", "周伟", "高婷", "13800001003", "fire_shift_lead", "厂级应急指挥", 1, 1, "火灾、烟火和焊接作业第一责任组"),
+                        ("Smoke Zone", "仓储巡检组", "吴杰", "何芳", "13800001004", "warehouse_patrol", "值班经理陈工", 1, 1, "负责烟雾、通风与仓储环境异常"),
+                        ("Restricted Zone", "重点区域值守组", "孙航", "唐颖", "13800001005", "restricted_guard", "安保主管李工", 1, 1, "负责重点区域闯入和异常停留"),
+                    ]
+                    cur.executemany(
+                        """
+                        INSERT INTO zone_responsibility_profiles (
+                            zone_name, team_name, owner_name, deputy_owner, owner_phone,
+                            owner_wecom_userid, escalation_contact, notify_enabled, urgent_notify_enabled,
+                            notes, created_at, updated_at
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        """,
+                        [
+                            (
+                                zone_name,
+                                team_name,
+                                owner_name,
+                                deputy_owner,
+                                owner_phone,
+                                owner_wecom_userid,
+                                escalation_contact,
+                                notify_enabled,
+                                urgent_notify_enabled,
+                                notes,
+                                now,
+                                now,
+                            )
+                            for (
+                                zone_name,
+                                team_name,
+                                owner_name,
+                                deputy_owner,
+                                owner_phone,
+                                owner_wecom_userid,
+                                escalation_contact,
+                                notify_enabled,
+                                urgent_notify_enabled,
+                                notes,
+                            ) in zone_profiles
                         ],
                     )
             conn.commit()
@@ -1222,6 +1365,136 @@ class AlertManager:
             return []
         return [item.strip() for item in str(raw_value).split(",") if item.strip()]
 
+    def _normalize_zone_responsibility_row(self, row: dict | None) -> dict:
+        payload = row or {}
+        return {
+            "zone_name": payload.get("zone_name") or "Main Workshop",
+            "team_name": payload.get("team_name") or "",
+            "owner_name": payload.get("owner_name") or "",
+            "deputy_owner": payload.get("deputy_owner") or "",
+            "owner_phone": payload.get("owner_phone") or "",
+            "owner_wecom_userid": payload.get("owner_wecom_userid") or "",
+            "escalation_contact": payload.get("escalation_contact") or "",
+            "notify_enabled": bool(int(payload.get("notify_enabled") or 0)) if isinstance(payload.get("notify_enabled"), (int, bool)) else str(payload.get("notify_enabled") or "1").lower() in {"1", "true", "yes", "on"},
+            "urgent_notify_enabled": bool(int(payload.get("urgent_notify_enabled") or 0)) if isinstance(payload.get("urgent_notify_enabled"), (int, bool)) else str(payload.get("urgent_notify_enabled") or "1").lower() in {"1", "true", "yes", "on"},
+            "notes": payload.get("notes") or "",
+            "created_at": self._normalize_dt(payload.get("created_at")),
+            "updated_at": self._normalize_dt(payload.get("updated_at")),
+        }
+
+    def _get_zone_responsibility_profile_from_cursor(self, cur, zone_name: str) -> dict:
+        cur.execute(
+            """
+            SELECT *
+            FROM zone_responsibility_profiles
+            WHERE zone_name = %s
+            LIMIT 1
+            """,
+            (zone_name or "Main Workshop",),
+        )
+        return self._normalize_zone_responsibility_row(cur.fetchone() or {"zone_name": zone_name or "Main Workshop"})
+
+    def get_zone_responsibility_profiles(self):
+        rows = []
+        try:
+            self._ensure_zone_responsibility_schema()
+            conn = self._get_conn()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM zone_responsibility_profiles
+                    ORDER BY zone_name ASC
+                    """
+                )
+                profile_rows = cur.fetchall() or []
+                rows_by_zone = {
+                    (row.get("zone_name") or "Main Workshop"): self._normalize_zone_responsibility_row(row)
+                    for row in profile_rows
+                }
+                zone_names = set(rows_by_zone.keys())
+                for sql in (
+                    "SELECT DISTINCT zone_name FROM devices WHERE zone_name <> ''",
+                    "SELECT DISTINCT zone_name FROM rules WHERE zone_name <> ''",
+                    "SELECT DISTINCT zone_name FROM incident_cases WHERE zone_name <> ''",
+                    "SELECT DISTINCT zone_name FROM alerts WHERE zone_name <> ''",
+                ):
+                    cur.execute(sql)
+                    for row in cur.fetchall() or []:
+                        zone_name = row.get("zone_name") or ""
+                        if zone_name:
+                            zone_names.add(zone_name)
+            conn.close()
+            rows = [
+                rows_by_zone.get(zone_name, self._normalize_zone_responsibility_row({"zone_name": zone_name}))
+                for zone_name in sorted(zone_names)
+            ]
+        except Exception as exc:
+            print(f"[DB] get_zone_responsibility_profiles failed: {exc}")
+        return [self._normalize_zone_responsibility_row(row) for row in rows]
+
+    def upsert_zone_responsibility_profile(self, payload: dict):
+        zone_name = str(payload.get("zone_name") or "").strip()
+        if not zone_name:
+            raise ValueError("zone_name is required")
+        self._ensure_zone_responsibility_schema()
+        now = _now()
+        normalized = {
+            "zone_name": zone_name,
+            "team_name": str(payload.get("team_name") or "").strip(),
+            "owner_name": str(payload.get("owner_name") or "").strip(),
+            "deputy_owner": str(payload.get("deputy_owner") or "").strip(),
+            "owner_phone": str(payload.get("owner_phone") or "").strip(),
+            "owner_wecom_userid": str(payload.get("owner_wecom_userid") or "").strip(),
+            "escalation_contact": str(payload.get("escalation_contact") or "").strip(),
+            "notify_enabled": 1 if bool(payload.get("notify_enabled", True)) else 0,
+            "urgent_notify_enabled": 1 if bool(payload.get("urgent_notify_enabled", True)) else 0,
+            "notes": str(payload.get("notes") or "").strip(),
+        }
+        try:
+            conn = self._get_conn()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO zone_responsibility_profiles (
+                        zone_name, team_name, owner_name, deputy_owner, owner_phone,
+                        owner_wecom_userid, escalation_contact, notify_enabled, urgent_notify_enabled,
+                        notes, created_at, updated_at
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                        team_name = VALUES(team_name),
+                        owner_name = VALUES(owner_name),
+                        deputy_owner = VALUES(deputy_owner),
+                        owner_phone = VALUES(owner_phone),
+                        owner_wecom_userid = VALUES(owner_wecom_userid),
+                        escalation_contact = VALUES(escalation_contact),
+                        notify_enabled = VALUES(notify_enabled),
+                        urgent_notify_enabled = VALUES(urgent_notify_enabled),
+                        notes = VALUES(notes),
+                        updated_at = VALUES(updated_at)
+                    """,
+                    (
+                        normalized["zone_name"],
+                        normalized["team_name"],
+                        normalized["owner_name"],
+                        normalized["deputy_owner"],
+                        normalized["owner_phone"],
+                        normalized["owner_wecom_userid"],
+                        normalized["escalation_contact"],
+                        normalized["notify_enabled"],
+                        normalized["urgent_notify_enabled"],
+                        normalized["notes"],
+                        now,
+                        now,
+                    ),
+                )
+            conn.commit()
+            conn.close()
+            self.add_audit_log("zone_responsibility_upserted", "zone_profile", zone_name, detail_text=json.dumps(normalized, ensure_ascii=False))
+            return self._normalize_zone_responsibility_row({**normalized, "created_at": now, "updated_at": now})
+        except Exception as exc:
+            raise RuntimeError(f"zone responsibility upsert failed: {exc}") from exc
+
     def _build_incident_suggestions(
         self,
         violation_type: str,
@@ -1231,6 +1504,7 @@ class AlertManager:
         composite_event_type: str = "",
         repeat_count: int = 1,
         escalation_reason: str = "",
+        responsibility_profile: dict | None = None,
         use_llm: bool = True,
     ) -> dict:
         owner_map = {
@@ -1240,10 +1514,12 @@ class AlertManager:
             "low": "巡检员",
         }
         label = self._violation_label(violation_type)
-        owner = owner_map.get(severity, "现场安全员")
+        profile = self._normalize_zone_responsibility_row(responsibility_profile)
+        owner = profile.get("owner_name") or owner_map.get(severity, "现场安全员")
+        team_name = profile.get("team_name") or zone_name
         bullet_lines = [
             f"1. 立即核查 {zone_name} 区域现场情况，并确认 {source_device_code} 对应画面。",
-            f"2. 按 {label} 事件完成拍照留档、人员确认和首次处置记录。",
+            f"2. 通知 {team_name} 责任班组与 {owner} 到场，完成拍照留档、人员确认和首次处置记录。",
             "3. 结合现场作业状态判断是否需要暂停作业、隔离区域或组织复查。",
         ]
         if repeat_count >= 3:
@@ -1260,7 +1536,7 @@ class AlertManager:
 
         summary = (
             f"事件类型: {label}；等级: {severity}；区域: {zone_name}；"
-            f"近窗重复次数: {repeat_count}。"
+            f"责任班组: {team_name or '-'}；责任人: {owner or '-'}；近窗重复次数: {repeat_count}。"
         )
         if escalation_reason:
             summary += f" 升级原因: {escalation_reason}"
@@ -1569,6 +1845,11 @@ class AlertManager:
         severity = severity or self._severity_for_violation(violation_type)
         zone_name = zone_name or self._zone_for_violation(violation_type)
         rule_name = rule_name or self._rule_name_for_violation(violation_type)
+        responsibility_profile = self._get_zone_responsibility_profile_from_cursor(cur, zone_name)
+        responsibility_owner = responsibility_profile.get("owner_name") or ""
+        responsibility_team = responsibility_profile.get("team_name") or ""
+        owner_phone = responsibility_profile.get("owner_phone") or ""
+        owner_wecom_userid = responsibility_profile.get("owner_wecom_userid") or ""
         cur.execute("SELECT COUNT(*) AS total FROM incident_cases WHERE alert_id = %s", (alert_id,))
         total = int((cur.fetchone() or {}).get("total") or 0)
         if total > 0:
@@ -1631,6 +1912,7 @@ class AlertManager:
                 composite_event_type=composite_rule.get("composite_event_type", ""),
                 repeat_count=merged_count,
                 escalation_reason=escalation_reason,
+                responsibility_profile=responsibility_profile,
             )
             risk_score = self._compute_risk_score(
                 severity=next_severity,
@@ -1650,6 +1932,10 @@ class AlertManager:
                     merged_alert_count = %s,
                     escalation_level = %s,
                     risk_score = %s,
+                    owner_name = %s,
+                    responsible_team = %s,
+                    owner_phone = %s,
+                    owner_wecom_userid = %s,
                     escalation_reason = %s,
                     suggested_actions = %s,
                     suggested_owner = %s,
@@ -1673,6 +1959,10 @@ class AlertManager:
                     merged_count,
                     escalation_level,
                     risk_score,
+                    existing.get("owner_name") or responsibility_owner or suggestions["suggested_owner"],
+                    responsibility_team,
+                    owner_phone,
+                    owner_wecom_userid,
                     escalation_reason,
                     suggestions["suggested_actions"],
                     suggestions["suggested_owner"],
@@ -1690,14 +1980,18 @@ class AlertManager:
             )
             return {
                 "incident_id": int(existing["id"]),
-                "incident_code": existing.get("incident_code") or "",
-                "created": False,
-                "severity": next_severity,
-                "repeat_count": merged_count,
-                "composite_event_type": composite_rule.get("composite_event_type", ""),
-                "escalation_reason": escalation_reason,
-                "review_status": next_review_status,
-            }
+            "incident_code": existing.get("incident_code") or "",
+            "created": False,
+            "severity": next_severity,
+            "repeat_count": merged_count,
+            "composite_event_type": composite_rule.get("composite_event_type", ""),
+            "escalation_reason": escalation_reason,
+            "review_status": next_review_status,
+            "owner_name": existing.get("owner_name") or responsibility_owner or suggestions["suggested_owner"],
+            "responsibility_team": responsibility_team,
+            "owner_phone": owner_phone,
+            "owner_wecom_userid": owner_wecom_userid,
+        }
 
         incident_code = self._generate_incident_code(cur, alert_id, anchor_time)
         title = f"{self._violation_label(violation_type)} incident"
@@ -1707,18 +2001,19 @@ class AlertManager:
             zone_name=zone_name,
             source_device_code=source_device_code,
             repeat_count=1,
+            responsibility_profile=responsibility_profile,
         )
         risk_score = self._compute_risk_score(severity=severity, repeat_count=1)
         cur.execute(
             """
             INSERT INTO incident_cases (
                 alert_id, incident_code, title, violation_type, severity, status,
-                source_device_code, zone_name, rule_name, owner_name, description,
+                source_device_code, zone_name, rule_name, owner_name, responsible_team, owner_phone, owner_wecom_userid, description,
                 action_notes, merged_alert_count, escalation_level, risk_score,
                 escalation_reason, suggested_actions, suggested_owner, agent_summary,
                 composite_event_type, linked_types, last_seen_at, created_at, updated_at,
                 detection_confidence, review_status, review_note
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 alert_id,
@@ -1730,7 +2025,10 @@ class AlertManager:
                 source_device_code,
                 zone_name,
                 rule_name,
-                "",
+                responsibility_owner or suggestions["suggested_owner"],
+                responsibility_team,
+                owner_phone,
+                owner_wecom_userid,
                 description or title,
                 "Auto-created from detection alert stream",
                 1,
@@ -1769,6 +2067,10 @@ class AlertManager:
             "composite_event_type": "",
             "escalation_reason": "",
             "review_status": review_status,
+            "owner_name": responsibility_owner or suggestions["suggested_owner"],
+            "responsibility_team": responsibility_team,
+            "owner_phone": owner_phone,
+            "owner_wecom_userid": owner_wecom_userid,
         }
 
     def _generate_incident_code(self, cur, alert_id: int, anchor_time: Any) -> str:
@@ -1848,14 +2150,52 @@ class AlertManager:
             f"事件标题: {incident.get('title', '-')}\n"
             f"设备: {incident.get('source_device_code', '-')}\n"
             f"区域: {incident.get('zone_name', '-')}\n"
+            f"责任班组: {incident.get('responsible_team', '-')}\n"
             f"等级: {incident.get('severity', '-')}\n"
             f"升级原因: {incident.get('escalation_reason', '-')}\n"
-            f"建议责任人: {incident.get('suggested_owner', '-')}\n\n"
+            f"责任人: {incident.get('owner_name') or incident.get('suggested_owner', '-')}\n"
+            f"联系电话: {incident.get('owner_phone', '-')}\n\n"
             f"建议处置:\n{incident.get('suggested_actions', '-')}"
         )
         notifier.send_wecom(title, body)
+        touser = str(incident.get("owner_wecom_userid") or "").strip()
+        if touser:
+            notifier.send_wecom_to_user(title, body, touser)
         if notifier.is_email_configured():
             notifier.send_text(title, body)
+
+    def _is_urgent_violation(self, violation_type: str, severity: str) -> bool:
+        return (violation_type or "").lower() in {"fire", "smoke", "deep_entry"} or (severity or "").lower() == "critical"
+
+    def _build_urgent_incident_notification(self, incident: dict, timestamp_str: str, image_path: str) -> tuple[str, str]:
+        label = self._violation_label(incident.get("violation_type") or "unknown")
+        title = f"[紧急告警] {label} {incident.get('zone_name') or '-'}"
+        body = (
+            f"时间: {timestamp_str}\n"
+            f"事件编号: {incident.get('incident_code') or '-'}\n"
+            f"类型: {label}\n"
+            f"地点: {incident.get('zone_name') or '-'}\n"
+            f"设备: {incident.get('source_device_code') or '-'}\n"
+            f"等级: {incident.get('severity') or '-'}\n"
+            f"责任班组: {incident.get('responsible_team') or '-'}\n"
+            f"责任人: {incident.get('owner_name') or incident.get('suggested_owner') or '-'}\n"
+            f"联系电话: {incident.get('owner_phone') or '-'}\n"
+            f"处置建议: {incident.get('suggested_actions') or '请立即安排现场核查与应急处置。'}\n"
+            f"抓拍路径: {image_path or '-'}"
+        )
+        return title, body
+
+    def _notify_urgent_incident(self, incident: dict, timestamp_str: str, image_path: str) -> None:
+        if not self._is_urgent_violation(incident.get("violation_type") or "", incident.get("severity") or ""):
+            return
+        title, body = self._build_urgent_incident_notification(incident, timestamp_str, image_path)
+        if notifier.is_email_configured():
+            notifier.send_email(title, body, image_path=image_path)
+        if notifier.is_wecom_configured():
+            notifier.send_wecom(title, body)
+            touser = str(incident.get("owner_wecom_userid") or "").strip()
+            if touser:
+                notifier.send_wecom_to_user(title, body, touser)
 
     def _store_trajectory_record(
         self,
@@ -2251,6 +2591,7 @@ class AlertManager:
                     conn.close()
                     return None
                 repeat_count = int(row.get("merged_alert_count") or 1)
+                responsibility_profile = self._get_zone_responsibility_profile_from_cursor(cur, row.get("zone_name") or "Main Workshop")
                 suggestions = self._build_incident_suggestions(
                     violation_type=row.get("violation_type") or "unknown",
                     severity=row.get("severity") or "medium",
@@ -2259,12 +2600,17 @@ class AlertManager:
                     composite_event_type=row.get("composite_event_type") or "",
                     repeat_count=repeat_count,
                     escalation_reason=row.get("escalation_reason") or "",
+                    responsibility_profile=responsibility_profile,
                 )
                 cur.execute(
                     """
                     UPDATE incident_cases
                     SET suggested_actions = %s,
                         suggested_owner = %s,
+                        owner_name = CASE WHEN owner_name IS NULL OR owner_name = '' THEN %s ELSE owner_name END,
+                        responsible_team = %s,
+                        owner_phone = %s,
+                        owner_wecom_userid = %s,
                         agent_summary = %s,
                         updated_at = %s
                     WHERE id = %s
@@ -2272,6 +2618,10 @@ class AlertManager:
                     (
                         suggestions["suggested_actions"],
                         suggestions["suggested_owner"],
+                        responsibility_profile.get("owner_name") or suggestions["suggested_owner"],
+                        responsibility_profile.get("team_name") or "",
+                        responsibility_profile.get("owner_phone") or "",
+                        responsibility_profile.get("owner_wecom_userid") or "",
                         suggestions["agent_summary"],
                         _now(),
                         int(incident_id),
@@ -2305,6 +2655,7 @@ class AlertManager:
                 )
                 ack_rows = cur.fetchall() or []
                 for row in ack_rows:
+                    responsibility_profile = self._get_zone_responsibility_profile_from_cursor(cur, row.get("zone_name") or "Main Workshop")
                     new_level = max(int(row.get("escalation_level") or 0), 1)
                     new_severity = self._max_severity(row.get("severity") or "medium", "high")
                     reason = row.get("escalation_reason") or ""
@@ -2319,6 +2670,7 @@ class AlertManager:
                         composite_event_type=row.get("composite_event_type") or "",
                         repeat_count=int(row.get("merged_alert_count") or 1),
                         escalation_reason=reason,
+                        responsibility_profile=responsibility_profile,
                         use_llm=False,
                     )
                     risk_score = self._compute_risk_score(
@@ -2376,6 +2728,7 @@ class AlertManager:
                 )
                 resolve_rows = cur.fetchall() or []
                 for row in resolve_rows:
+                    responsibility_profile = self._get_zone_responsibility_profile_from_cursor(cur, row.get("zone_name") or "Main Workshop")
                     new_level = max(int(row.get("escalation_level") or 0), 2)
                     new_severity = self._max_severity(row.get("severity") or "high", "critical")
                     reason = row.get("escalation_reason") or ""
@@ -2390,6 +2743,7 @@ class AlertManager:
                         composite_event_type=row.get("composite_event_type") or "",
                         repeat_count=int(row.get("merged_alert_count") or 1),
                         escalation_reason=reason,
+                        responsibility_profile=responsibility_profile,
                         use_llm=False,
                     )
                     risk_score = self._compute_risk_score(
@@ -2584,6 +2938,7 @@ class AlertManager:
         end_time: datetime.datetime | None = None,
         detection_confidence: float = 0.0,
     ):
+        self._ensure_zone_responsibility_schema()
         now = _now()
         timestamp_str = now.strftime("%Y-%m-%d %H:%M:%S")
         filename = f"alert_{now.strftime('%Y%m%d_%H%M%S_%f')}.jpg"
@@ -2598,6 +2953,7 @@ class AlertManager:
 
         inserted_alert_id = None
         incident_result = None
+        incident_notification_payload = None
         try:
             conn = self._get_conn()
             with conn.cursor() as cur:
@@ -2638,6 +2994,9 @@ class AlertManager:
                     detection_confidence=float(detection_confidence or 0.0),
                     review_status=review_status,
                 )
+                if incident_result:
+                    cur.execute("SELECT * FROM incident_cases WHERE id = %s", (int(incident_result.get("incident_id") or 0),))
+                    incident_notification_payload = cur.fetchone() or incident_result
             conn.commit()
             conn.close()
         except Exception as exc:
@@ -2649,6 +3008,13 @@ class AlertManager:
             target_id=str(inserted_alert_id or "unknown"),
             detail_text=f"{violation_type}: {description}",
         )
+
+        approved_incident = bool(
+            incident_result
+            and self._is_review_approved((incident_result.get("review_status") if incident_result else review_status) or review_status)
+        )
+        if incident_notification_payload and approved_incident:
+            self._notify_urgent_incident(incident_notification_payload, timestamp_str, filepath)
 
         if incident_result and self._is_review_approved(incident_result.get("review_status") or review_status) and (
             incident_result.get("composite_event_type")
@@ -2674,6 +3040,15 @@ class AlertManager:
             suggestions = self.refresh_incident_suggestion(int(incident_result.get("incident_id") or 0)) if incident_result.get("incident_id") else None
             if suggestions:
                 escalation_payload.update(suggestions)
+            if incident_notification_payload:
+                escalation_payload.update(
+                    {
+                        "responsible_team": incident_notification_payload.get("responsible_team") or "",
+                        "owner_name": incident_notification_payload.get("owner_name") or "",
+                        "owner_phone": incident_notification_payload.get("owner_phone") or "",
+                        "owner_wecom_userid": incident_notification_payload.get("owner_wecom_userid") or "",
+                    }
+                )
             self._notify_incident_escalation(escalation_payload)
 
         incident_id = int(incident_result.get("incident_id") or 0) if incident_result else None
@@ -4705,6 +5080,7 @@ class AlertManager:
     def get_zone_profiles(self):
         profiles = []
         try:
+            self._ensure_zone_responsibility_schema()
             conn = self._get_conn()
             with conn.cursor() as cur:
                 cur.execute(
@@ -4747,12 +5123,24 @@ class AlertManager:
                 )
                 incident_rows = {row["zone_name"]: row for row in (cur.fetchall() or [])}
 
+                cur.execute(
+                    """
+                    SELECT *
+                    FROM zone_responsibility_profiles
+                    """
+                )
+                responsibility_rows = {
+                    (row.get("zone_name") or "Main Workshop"): self._normalize_zone_responsibility_row(row)
+                    for row in (cur.fetchall() or [])
+                }
+
             conn.close()
 
             for device_row in device_rows:
                 zone_name = device_row.get("zone_name") or "Main Workshop"
                 alert_row = alert_rows.get(zone_name, {})
                 incident_row = incident_rows.get(zone_name, {})
+                responsibility_row = responsibility_rows.get(zone_name, self._normalize_zone_responsibility_row({"zone_name": zone_name}))
                 alerts_7d = int(alert_row.get("alerts_7d") or 0)
                 alerts_24h = int(alert_row.get("alerts_24h") or 0)
                 critical_alerts_7d = int(alert_row.get("critical_alerts_7d") or 0)
@@ -4787,6 +5175,14 @@ class AlertManager:
                         "critical_open": critical_open,
                         "safety_score": round(safety_score, 1),
                         "trend": trend,
+                        "team_name": responsibility_row.get("team_name") or "",
+                        "owner_name": responsibility_row.get("owner_name") or "",
+                        "deputy_owner": responsibility_row.get("deputy_owner") or "",
+                        "owner_phone": responsibility_row.get("owner_phone") or "",
+                        "owner_wecom_userid": responsibility_row.get("owner_wecom_userid") or "",
+                        "escalation_contact": responsibility_row.get("escalation_contact") or "",
+                        "notify_enabled": responsibility_row.get("notify_enabled"),
+                        "urgent_notify_enabled": responsibility_row.get("urgent_notify_enabled"),
                     }
                 )
         except Exception as exc:
@@ -6229,13 +6625,19 @@ class AlertManager:
                     FROM audit_logs
                     WHERE (target_type = 'incident' AND target_id = %s)
                        OR (target_type = 'corrective_action' AND target_id IN (
-                            SELECT CAST(id AS CHAR) FROM corrective_actions WHERE incident_id = %s
+                            SELECT CONVERT(CAST(id AS CHAR) USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                            FROM corrective_actions
+                            WHERE incident_id = %s
                        ))
                        OR (target_type = 'training_card' AND target_id IN (
-                            SELECT CAST(id AS CHAR) FROM training_cards WHERE incident_id = %s
+                            SELECT CONVERT(CAST(id AS CHAR) USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                            FROM training_cards
+                            WHERE incident_id = %s
                        ))
                        OR (target_type = 'verification_review' AND target_id IN (
-                            SELECT CAST(id AS CHAR) FROM verification_reviews WHERE incident_id = %s
+                            SELECT CONVERT(CAST(id AS CHAR) USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                            FROM verification_reviews
+                            WHERE incident_id = %s
                        ))
                     ORDER BY created_at ASC
                     """,
@@ -6325,10 +6727,13 @@ class AlertManager:
                     "zone_name": incident.get("zone_name") or "",
                     "severity": incident.get("severity") or "",
                     "status": incident.get("status") or "",
+                    "responsible_team": incident.get("responsible_team") or "",
+                    "owner_name": incident.get("owner_name") or incident.get("suggested_owner") or "",
                 }
                 responsibility_chain = [
                     {"role": "device_source", "owner": incident.get("source_device_code") or "CAM-01", "status": "captured"},
                     {"role": "zone_owner", "owner": incident.get("zone_name") or "Main Workshop", "status": "flagged"},
+                    {"role": "responsible_team", "owner": incident.get("responsible_team") or incident.get("zone_name") or "Main Workshop", "status": "assigned"},
                     {"role": "incident_owner", "owner": incident.get("suggested_owner") or incident.get("owner_name") or "Safety Supervisor", "status": incident.get("status") or "new"},
                 ]
                 cur.execute(

@@ -363,6 +363,12 @@ select {
     gap: 12px;
 }
 
+.governance-layout {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
 .chart-box {
     min-height: 300px;
 }
@@ -429,6 +435,12 @@ select {
 .split-layout {
     display: grid;
     grid-template-columns: minmax(0, 1.35fr) minmax(320px, 0.9fr);
+    gap: 12px;
+}
+
+.incident-workbench-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
 }
 
@@ -793,6 +805,67 @@ th {
     border-radius: 6px;
 }
 
+.table-row-active {
+    background: #f0fdf4;
+}
+
+.incident-kpi-grid {
+    margin-top: 12px;
+}
+
+.check-item.vertical {
+    align-items: start;
+}
+
+.detail-section {
+    margin-top: 16px;
+}
+
+.panel-subtitle {
+    margin-bottom: 10px;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--muted);
+}
+
+.timeline-item {
+    display: grid;
+    gap: 4px;
+    padding: 11px 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+
+.timeline-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.timeline-title {
+    font-weight: 800;
+}
+
+.timeline-detail {
+    color: var(--ink);
+    line-height: 1.6;
+    white-space: pre-wrap;
+}
+
+.inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.inline-actions .btn {
+    min-width: 56px;
+    padding: 7px 9px;
+}
+
 .device-runtime-layout {
     margin-top: 12px;
 }
@@ -843,8 +916,10 @@ th {
     .hero-grid,
     .chart-grid,
     .readiness-layout,
+    .governance-layout,
     .monitor-grid,
     .split-layout,
+    .incident-workbench-grid,
     .ai-layout {
         grid-template-columns: 1fr;
     }

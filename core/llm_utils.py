@@ -8,20 +8,21 @@ except ImportError:  # pragma: no cover
 
 
 DEFAULT_BASE_URL = "https://api.openai-proxy.org/v1"
+_TRUE_VALUES = {"1", "true", "yes", "on"}
 
 
 def is_llm_available() -> bool:
-    return OpenAI is not None and bool(os.getenv("OPENAI_API_KEY", "").strip())
+    remote_enabled = os.getenv("AI_REMOTE_ENABLED", "").strip().lower() in _TRUE_VALUES
+    return remote_enabled and OpenAI is not None and bool(os.getenv("OPENAI_API_KEY", "").strip())
 
 
 def get_openai_client() -> Optional["OpenAI"]:
-    if OpenAI is None:
+    if not is_llm_available():
         return None
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not api_key:
-        return None
     base_url = os.getenv("OPENAI_BASE_URL", DEFAULT_BASE_URL).strip() or None
-    return OpenAI(api_key=api_key, base_url=base_url)
+    timeout = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "8") or 8)
+    return OpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
 
 
 def chat_json(

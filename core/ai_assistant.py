@@ -61,6 +61,9 @@ SQL_TEMPLATES = {
     """,
 }
 
+_AI_SESSION_TABLE_READY = False
+_MEMORY_SUPPORT_READY = False
+
 
 def _get_db_conn():
     return pymysql.connect(
@@ -102,6 +105,9 @@ def _ensure_ai_chat_table():
 
 
 def _ensure_ai_session_table():
+    global _AI_SESSION_TABLE_READY
+    if _AI_SESSION_TABLE_READY:
+        return
     conn = _get_db_conn()
     with conn.cursor() as cur:
         cur.execute(
@@ -118,11 +124,16 @@ def _ensure_ai_session_table():
         )
     conn.commit()
     conn.close()
+    _AI_SESSION_TABLE_READY = True
 
 
 def _ensure_memory_support():
+    global _MEMORY_SUPPORT_READY
+    if _MEMORY_SUPPORT_READY:
+        return
     _ensure_ai_session_table()
     ensure_memory_tables(_get_db_conn)
+    _MEMORY_SUPPORT_READY = True
 
 
 def save_ai_chat_log(question: str, answer: str, intent: str, rows: list, mode: str = "query"):
@@ -405,6 +416,10 @@ def _format_memory_context(memory_context: Dict[str, Any]) -> str:
 
 
 def _retrieve_rag_context(query: str, top_k: int = 4) -> Dict[str, Any]:
+    if not is_llm_available():
+        return {"items": [], "citations": [], "mode": "disabled", "reason": "llm_unavailable"}
+    if not redis_rag.is_available():
+        return {"items": [], "citations": [], "mode": "disabled", "reason": "rag_runtime_unavailable"}
     try:
         result = redis_rag.search(query, top_k=top_k)
     except Exception as exc:
@@ -426,6 +441,102 @@ def _retrieve_rag_context(query: str, top_k: int = 4) -> Dict[str, Any]:
             }
         )
     return {"items": items, "citations": citations, "mode": result.get("mode")}
+
+
+def _normalize_question(question: str) -> str:
+    return str(question or "").strip().lower()
+
+
+def _plan_query_intent_locally(user_question: str) -> Dict[str, Any]:
+    normalized = _normalize_question(user_question)
+    defaults = _default_dates()
+    intent = "recent_alerts"
+    requires_sql = True
+    answer = ""
+    reason = "default recent alerts"
+
+    if any(token in normalized for token in ("趋势", "每天", "daily", "trend")):
+        intent = "daily_trend"
+        reason = "question mentions trend"
+    elif any(token in normalized for token in ("最多", "top", "排行", "highest")):
+        intent = "top_violation"
+        reason = "question asks for top violation"
+    elif any(token in normalized for token in ("统计", "分类", "各类", "count by type")):
+        intent = "count_by_type"
+        reason = "question asks for grouped counts"
+    elif any(token in normalized for token in ("总数", "多少条", "total", "count")):
+        intent = "total_count"
+        reason = "question asks for total count"
+    elif any(token in normalized for token in ("最新", "最近", "latest", "recent")):
+        intent = "recent_alerts"
+        reason = "question asks for latest alerts"
+
+    limit = 10
+    for size in (3, 5, 10, 20, 30):
+        if str(size) in normalized:
+            limit = size
+            break
+    return {
+        "intent": intent,
+        "start_date": defaults["start_date"],
+        "end_date": defaults["end_date"],
+        "limit": limit,
+        "requires_sql": requires_sql,
+        "answer": answer,
+        "reason": reason,
+        "planner_mode": "local_fallback",
+    }
+
+
+def _compose_local_answer(
+    user_question: str,
+    intent_json: Dict[str, Any],
+    rows: List[Dict[str, Any]],
+    memory_context: Dict[str, Any],
+    rag_context: Dict[str, Any],
+) -> str:
+    summary = _fallback_summary(intent_json, rows)
+    memory_summary = str(memory_context.get("summary") or "").strip()
+    citations = rag_context.get("citations") or []
+    parts = [summary]
+    if memory_summary:
+        parts.append(f"会话延续：{memory_summary}")
+    if citations:
+        cite_labels = " ".join(f"[{item['id']}]" for item in citations)
+        parts.append(f"知识参考：{cite_labels}")
+    return "\n\n".join(part for part in parts if part)
+
+
+def _generate_local_report(data: Dict[str, Any]) -> str:
+    by_type = data.get("by_type") or []
+    daily = data.get("daily") or []
+    recent = data.get("recent") or []
+    days = int(data.get("days") or 7)
+    total = int(data.get("total") or 0)
+    top_type = by_type[0]["violation_type"] if by_type else "unknown"
+    top_count = int(by_type[0]["cnt"] or 0) if by_type else 0
+    peak_day = None
+    if daily:
+        peak_day = max(daily, key=lambda item: int(item.get("count") or 0))
+    trend_text = "近几天波动平稳"
+    if peak_day and int(peak_day.get("count") or 0) > 0:
+        trend_text = f"峰值出现在 {peak_day.get('day')}，当天 {peak_day.get('count')} 次"
+    suggestion = "建议继续优化重点区域巡检与个体防护提醒。"
+    if str(top_type) in {"no_helmet", "no_vest"}:
+        suggestion = "建议加强 PPE 穿戴抽检、班前教育和重点工位复核。"
+    elif str(top_type) in {"fire", "smoke"}:
+        suggestion = "建议优先排查火源管理、烟雾泄漏点和动火审批执行情况。"
+    elif str(top_type) in {"loitering", "wandering", "deep_entry"}:
+        suggestion = "建议加强重点区域门禁联动、轨迹复盘和异常行为干预。"
+    recent_text = ""
+    if recent:
+        latest = recent[0]
+        recent_text = f" 最近一条告警为 {latest.get('timestamp')} 的 {latest.get('violation_type')}。"
+    return (
+        f"最近 {days} 天系统共记录 {total} 条告警，"
+        f"其中高频类型为 {top_type}，共 {top_count} 条。"
+        f"{trend_text}。{suggestion}{recent_text}"
+    )
 
 
 def _format_rag_context(rag_context: Dict[str, Any]) -> str:
@@ -548,8 +659,9 @@ def _persist_query_turn(
         save_ai_message(session_id, "user", user_question)
         save_ai_message(session_id, "assistant", answer_text)
         _ensure_memory_support()
-        refresh_session_summary(_get_db_conn, session_id, force=True)
-        refresh_long_term_memory(_get_db_conn, session_id, force=True)
+        if is_llm_available():
+            refresh_session_summary(_get_db_conn, session_id, force=True)
+            refresh_long_term_memory(_get_db_conn, session_id, force=True)
 
 
 def run_structured_query(
@@ -561,22 +673,22 @@ def run_structured_query(
     persist: bool = False,
     force_sql: bool = False,
 ) -> Dict[str, Any]:
-    if not is_llm_available():
-        return {"error": "OPENAI_API_KEY 未配置，或 openai 不可用"}
-
     _ensure_memory_support()
     memory_context = build_session_context(_get_db_conn, session_id, user_question)
-    rag_context = _retrieve_rag_context(user_question, top_k=rag_top_k) if use_rag else {"items": [], "citations": []}
+    rag_context = _retrieve_rag_context(user_question, top_k=rag_top_k) if use_rag else {"items": [], "citations": [], "mode": "disabled"}
 
-    try:
-        intent_json = _plan_query_intent(
-            user_question,
-            session_id=session_id,
-            memory_context=memory_context,
-            rag_context=rag_context,
-        )
-    except Exception as exc:
-        return {"error": f"AI 查询规划失败: {exc}"}
+    if is_llm_available():
+        try:
+            intent_json = _plan_query_intent(
+                user_question,
+                session_id=session_id,
+                memory_context=memory_context,
+                rag_context=rag_context,
+            )
+        except Exception as exc:
+            return {"error": f"AI 查询规划失败: {exc}"}
+    else:
+        intent_json = _plan_query_intent_locally(user_question)
 
     answer_hint = str(intent_json.get("answer") or "").strip()
     intent_name = str(intent_json.get("intent") or "")
@@ -592,17 +704,26 @@ def run_structured_query(
     if requires_sql:
         rows = _execute_intent(intent_json)
 
-    try:
-        answer_text = _compose_answer(
+    if is_llm_available():
+        try:
+            answer_text = _compose_answer(
+                user_question=user_question,
+                intent_json=intent_json,
+                rows=rows,
+                memory_context=memory_context,
+                rag_context=rag_context,
+            )
+        except Exception as exc:
+            answer_text = answer_hint or _fallback_summary(intent_json, rows)
+            answer_text = f"{answer_text}\n\n生成润色失败：{exc}"
+    else:
+        answer_text = _compose_local_answer(
             user_question=user_question,
             intent_json=intent_json,
             rows=rows,
             memory_context=memory_context,
             rag_context=rag_context,
         )
-    except Exception as exc:
-        answer_text = answer_hint or _fallback_summary(intent_json, rows)
-        answer_text = f"{answer_text}\n\n生成润色失败：{exc}"
 
     result = {
         "rows": rows,
@@ -616,6 +737,7 @@ def run_structured_query(
         },
         "rag": rag_context,
         "rag_mode": rag_context.get("mode"),
+        "llm_enabled": is_llm_available(),
     }
     if persist:
         _persist_query_turn(user_question, answer_text, intent_json, rows, session_id)
@@ -692,12 +814,14 @@ def _get_report_data(date_range_days: int = 7) -> dict:
 
 
 def generate_report(date_range_days: int = 7) -> dict:
-    if not is_llm_available():
-        return {"error": "OPENAI_API_KEY 未配置，或 openai 不可用"}
     safe_days = max(1, min(int(date_range_days or 7), 30))
     data = _get_report_data(safe_days)
     if "error" in data:
         return data
+    if not is_llm_available():
+        report_text = _generate_local_report(data)
+        save_ai_chat_log("生成报告", report_text, "report_local_fallback", data, mode="report")
+        return {"report": report_text, "data": data, "llm_enabled": False}
     try:
         report_text = chat_text(
             [
@@ -723,7 +847,7 @@ def generate_report(date_range_days: int = 7) -> dict:
     except Exception as exc:
         return {"error": f"AI 调用失败: {exc}"}
     save_ai_chat_log("生成报告", report_text, "report", data, mode="report")
-    return {"report": report_text, "data": data}
+    return {"report": report_text, "data": data, "llm_enabled": True}
 
 
 def _chunk_text(text: str, size: int = 20):

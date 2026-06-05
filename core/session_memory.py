@@ -9,9 +9,13 @@ from core.llm_utils import chat_json, chat_text, is_llm_available
 
 SUMMARY_REFRESH_BATCH = 6
 MEMORY_REFRESH_BATCH = 8
+_MEMORY_TABLES_READY = False
 
 
 def ensure_memory_tables(conn_factory):
+    global _MEMORY_TABLES_READY
+    if _MEMORY_TABLES_READY:
+        return
     conn = conn_factory()
     with conn.cursor() as cur:
         cur.execute(
@@ -44,6 +48,7 @@ def ensure_memory_tables(conn_factory):
         )
     conn.commit()
     conn.close()
+    _MEMORY_TABLES_READY = True
 
 
 def get_session_state(conn_factory, session_id: str) -> Dict[str, Any]:

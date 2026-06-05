@@ -10,6 +10,23 @@ document.addEventListener("DOMContentLoaded", () => {
         rules: [],
         incidents: [],
         auditLogs: [],
+        correctiveActions: [],
+        verificationReviews: [],
+        dispatchRecommendations: [],
+        accountabilityEscalations: [],
+        reviewQueue: [],
+        incidentTimeline: [],
+        incidentAccountability: null,
+        governanceSummary: null,
+        maintenanceHealth: null,
+        modelRolloutEvents: [],
+        modelReleaseReviews: [],
+        defenseSnapshot: null,
+        teamSafetyScores: [],
+        teamScoreHistory: [],
+        riskTrendAnomalies: null,
+        crossCameraClusters: [],
+        zoneResponsibilityProfiles: [],
         stats: null,
         overview: null,
         aiStatus: null,
@@ -18,6 +35,7 @@ document.addEventListener("DOMContentLoaded", () => {
         charts: {},
         polygonPoints: [],
         selectedPreviewDeviceId: null,
+        selectedIncidentId: null,
         aiSessionId: sessionStorage.getItem("workshopAiSessionId") || `session-${Date.now()}`,
         aiMessages: [],
     };
@@ -27,6 +45,9 @@ document.addEventListener("DOMContentLoaded", () => {
         no_vest: "未穿工服",
         fire: "明火告警",
         smoke: "烟雾告警",
+        loitering: "重点区域滞留",
+        wandering: "异常徘徊",
+        deep_entry: "重点区域闯入",
         unknown: "其他告警",
     };
 
@@ -170,6 +191,19 @@ document.addEventListener("DOMContentLoaded", () => {
         `).join("");
     }
 
+    function getSelectedIncident() {
+        return state.incidents.find((item) => String(item.id) === String(state.selectedIncidentId)) || null;
+    }
+
+    function ensureSelectedIncident() {
+        const incident = getSelectedIncident();
+        if (!incident) {
+            alert("请先选择一条事件工单");
+            return null;
+        }
+        return incident;
+    }
+
     function switchPage(targetId) {
         document.querySelectorAll(".page").forEach((page) => page.classList.remove("active"));
         document.querySelectorAll(".nav-item").forEach((item) => item.classList.remove("active"));
@@ -177,15 +211,20 @@ document.addEventListener("DOMContentLoaded", () => {
         document.querySelector(`.nav-item[data-target="${targetId}"]`)?.classList.add("active");
         if (targetId === "page-overview") {
             renderOverview();
+            loadCommandCenterData();
         }
         if (targetId === "page-settings") {
             loadSettings();
             loadModels();
             loadAuditLogs();
             loadSystemReadiness();
+            loadGovernanceData();
         }
         if (targetId === "page-monitor" || targetId === "page-detect" || targetId === "page-devices") {
             loadVideoSummary();
+        }
+        if (targetId === "page-incidents") {
+            loadIncidents();
         }
         if (targetId === "page-ai") {
             loadAIStatus();
@@ -229,8 +268,10 @@ document.addEventListener("DOMContentLoaded", () => {
     async function bootstrap() {
         if (!state.eventsBound) bindEvents();
         if (!state.canvasReady) setupCanvas();
+        const requestedPage = new URLSearchParams(window.location.search).get("page");
         await Promise.all([
             loadOverviewData(),
+            loadCommandCenterData(),
             loadAlerts(),
             loadDevices(),
             loadRules(),
@@ -239,11 +280,12 @@ document.addEventListener("DOMContentLoaded", () => {
             loadModels(),
             loadSettings(),
             loadSystemReadiness(),
+            loadGovernanceData(),
             loadVideoSummary(),
             loadAIStatus(),
             loadAISessions(),
         ]);
-        switchPage("page-overview");
+        switchPage(requestedPage || "page-overview");
         renderAIChat();
         document.getElementById("btn-export-alerts").href = authUrl("/api/export-alerts");
         if (!state.pollersStarted) {
@@ -259,7 +301,9 @@ document.addEventListener("DOMContentLoaded", () => {
         document.querySelectorAll(".nav-item").forEach((item) => {
             item.addEventListener("click", () => switchPage(item.dataset.target));
         });
-        document.getElementById("btn-refresh-overview").addEventListener("click", loadOverviewData);
+        document.getElementById("btn-refresh-overview").addEventListener("click", async () => {
+            await Promise.all([loadOverviewData(), loadCommandCenterData()]);
+        });
         document.getElementById("btn-refresh-video").addEventListener("click", async () => {
             await Promise.all([loadDevices(), loadVideoSummary()]);
         });
@@ -300,13 +344,26 @@ document.addEventListener("DOMContentLoaded", () => {
         document.getElementById("btn-ai-new-session").addEventListener("click", newAISession);
         document.getElementById("btn-ai-refresh-sessions").addEventListener("click", loadAISessions);
         document.getElementById("btn-ai-delete-session").addEventListener("click", deleteCurrentAISession);
+        document.getElementById("btn-incident-refresh-suggestion").addEventListener("click", refreshIncidentSuggestion);
+        document.getElementById("btn-incident-review-approve").addEventListener("click", () => reviewIncident(true));
+        document.getElementById("btn-incident-review-reject").addEventListener("click", () => reviewIncident(false));
+        document.getElementById("btn-incident-sync-corrective").addEventListener("click", syncIncidentCorrectiveAction);
+        document.getElementById("btn-incident-sync-verification").addEventListener("click", syncIncidentVerificationReview);
+        document.getElementById("btn-incident-sync-dispatch").addEventListener("click", syncIncidentDispatchRecommendation);
         document.querySelectorAll(".chip").forEach((chip) => {
             chip.addEventListener("click", () => {
                 document.getElementById("ai-input").value = chip.dataset.q;
             });
         });
         document.getElementById("btn-switch-model").addEventListener("click", switchModel);
+        document.getElementById("btn-sync-model-registry").addEventListener("click", syncModelRegistry);
         document.getElementById("btn-refresh-readiness").addEventListener("click", loadSystemReadiness);
+        document.getElementById("btn-maintenance-preview").addEventListener("click", previewMaintenanceRun);
+        document.getElementById("btn-maintenance-sync-incidents").addEventListener("click", runIncidentSyncMaintenance);
+        document.getElementById("btn-run-overdue-scan").addEventListener("click", runOverdueScan);
+        document.getElementById("btn-run-cross-camera-scan").addEventListener("click", runCrossCameraScan);
+        document.getElementById("btn-run-accountability-scan").addEventListener("click", runAccountabilityScan);
+        document.getElementById("btn-snapshot-team-score").addEventListener("click", snapshotTeamScores);
         document.getElementById("setting-conf").addEventListener("input", (event) => {
             document.getElementById("setting-conf-val").textContent = event.target.value;
         });
@@ -377,9 +434,61 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             const data = await apiCall("/api/platform/incidents?limit=100");
             state.incidents = data.data || [];
+            if (state.selectedIncidentId && !state.incidents.some((item) => String(item.id) === String(state.selectedIncidentId))) {
+                state.selectedIncidentId = null;
+            }
+            if (!state.selectedIncidentId && state.incidents.length) {
+                state.selectedIncidentId = state.incidents[0].id;
+            }
             renderIncidents();
+            await loadIncidentWorkbench();
         } catch (error) {
             console.error("loadIncidents failed", error);
+        }
+    }
+
+    async function loadIncidentWorkbench() {
+        const incident = getSelectedIncident();
+        if (!incident) {
+            state.correctiveActions = [];
+            state.verificationReviews = [];
+            state.dispatchRecommendations = [];
+            state.accountabilityEscalations = [];
+            state.reviewQueue = [];
+            state.incidentTimeline = [];
+            state.incidentAccountability = null;
+            renderIncidentWorkbench();
+            return;
+        }
+        try {
+            const incidentId = encodeURIComponent(incident.id);
+            const [
+                timelineRes,
+                accountabilityRes,
+                correctiveRes,
+                verificationRes,
+                dispatchRes,
+                escalationRes,
+                reviewQueueRes,
+            ] = await Promise.all([
+                apiCall(`/api/platform/incidents/${incidentId}/timeline`),
+                apiCall(`/api/platform/incidents/${incidentId}/accountability-chain`),
+                apiCall("/api/platform/corrective-actions?limit=200"),
+                apiCall("/api/platform/verification-reviews?limit=200"),
+                apiCall("/api/platform/dispatch-recommendations?limit=200"),
+                apiCall("/api/platform/accountability-escalations?limit=200"),
+                apiCall("/api/platform/review-queue?limit=50"),
+            ]);
+            state.incidentTimeline = timelineRes.data || [];
+            state.incidentAccountability = accountabilityRes.data || null;
+            state.correctiveActions = (correctiveRes.data || []).filter((item) => String(item.incident_id) === String(incident.id));
+            state.verificationReviews = (verificationRes.data || []).filter((item) => String(item.incident_id) === String(incident.id));
+            state.dispatchRecommendations = (dispatchRes.data || []).filter((item) => String(item.incident_id) === String(incident.id));
+            state.accountabilityEscalations = (escalationRes.data || []).filter((item) => String(item.related_incident_id) === String(incident.id));
+            state.reviewQueue = reviewQueueRes.data || [];
+            renderIncidentWorkbench();
+        } catch (error) {
+            console.error("loadIncidentWorkbench failed", error);
         }
     }
 
@@ -420,6 +529,54 @@ document.addEventListener("DOMContentLoaded", () => {
             renderSystemReadiness();
         } catch (error) {
             console.error("loadSystemReadiness failed", error);
+        }
+    }
+
+    async function loadCommandCenterData() {
+        try {
+            const [defenseRes, teamRes, anomalyRes] = await Promise.all([
+                apiCall("/api/platform/defense"),
+                apiCall("/api/platform/team-safety-scores"),
+                apiCall("/api/platform/risk-trend-anomalies"),
+            ]);
+            state.defenseSnapshot = defenseRes.data || {};
+            state.teamSafetyScores = teamRes.data || [];
+            state.riskTrendAnomalies = anomalyRes.data || {};
+            renderDefenseSnapshot();
+        } catch (error) {
+            console.error("loadCommandCenterData failed", error);
+        }
+    }
+
+    async function loadGovernanceData() {
+        try {
+            const [
+                governanceRes,
+                maintenanceRes,
+                rolloutRes,
+                releaseRes,
+                historyRes,
+                clusterRes,
+                zoneResponsibilityRes,
+            ] = await Promise.all([
+                apiCall("/api/platform/model-governance-summary"),
+                apiCall("/api/platform/maintenance/health"),
+                apiCall("/api/platform/model-rollout-events?limit=20"),
+                apiCall("/api/platform/model-release-reviews?limit=20"),
+                apiCall("/api/platform/team-safety-scores/history?limit=12"),
+                apiCall("/api/platform/cross-camera-clusters?limit=20"),
+                apiCall("/api/platform/zone-responsibility-profiles"),
+            ]);
+            state.governanceSummary = governanceRes.data || {};
+            state.maintenanceHealth = maintenanceRes.data || {};
+            state.modelRolloutEvents = rolloutRes.data || [];
+            state.modelReleaseReviews = releaseRes.data || [];
+            state.teamScoreHistory = historyRes.data || [];
+            state.crossCameraClusters = clusterRes.data || [];
+            state.zoneResponsibilityProfiles = zoneResponsibilityRes.data || [];
+            renderGovernancePanels();
+        } catch (error) {
+            console.error("loadGovernanceData failed", error);
         }
     }
 
@@ -632,6 +789,244 @@ document.addEventListener("DOMContentLoaded", () => {
                 color: ["#0f766e", "#2563eb", "#b45309", "#b91c1c", "#64748b"],
             }],
         });
+    }
+
+    function renderDefenseSnapshot() {
+        const defense = state.defenseSnapshot || {};
+        const summary = defense.summary || {};
+        renderCompactKpis("defense-summary-grid", [
+            ["告警总量", summary.alerts_total ?? 0, `近7天 ${summary.alerts_7d ?? 0}`],
+            ["事件总量", summary.incidents_total ?? 0, `闭环率 ${summary.closure_rate ?? 0}%`],
+            ["平均响应", `${summary.avg_ack_minutes ?? 0} 分钟`, "认领时效"],
+            ["平均处置", `${summary.avg_resolve_hours ?? 0} 小时`, "闭环时效"],
+        ]);
+        renderMetricList(
+            "defense-talking-points",
+            (defense.talking_points || []).map((item, index) => ({
+                title: `要点 ${index + 1}`,
+                value: "ready",
+                meta: item,
+            })),
+            "暂无答辩要点"
+        );
+        const workflow = document.getElementById("defense-workflow");
+        if (workflow) {
+            workflow.innerHTML = (defense.workflow || []).map((item) => `
+                <div class="check-item vertical">
+                    <div>
+                        <div class="feed-title">${escapeHtml(item.step || "")} · ${escapeHtml(item.title || "")}</div>
+                        <div class="feed-meta">${escapeHtml(item.detail || "")}</div>
+                    </div>
+                    ${textStatus("ready")}
+                </div>
+            `).join("") || '<div class="empty-state compact">暂无链路数据</div>';
+        }
+
+        const zones = state.riskTrendAnomalies?.zones || [];
+        const hotTeam = state.teamSafetyScores[0] || null;
+        renderCompactKpis("risk-intelligence-kpis", [
+            ["班组数", state.teamSafetyScores.length, hotTeam ? `最高分 ${hotTeam.score}` : "暂无评分"],
+            ["区域异常", zones.length, "24h 趋势异常区域"],
+            ["热点规则", defense.top_rule?.rule_name || "-", `命中 ${defense.top_rule?.total ?? 0}`],
+            ["高风险区域", defense.top_zone?.zone_name || "-", `风险 ${defense.top_zone?.risk_score ?? 0}`],
+        ]);
+        renderMetricList(
+            "team-safety-list",
+            state.teamSafetyScores.slice(0, 5).map((item) => ({
+                title: `#${item.rank} ${item.team_name}`,
+                value: item.score,
+                meta: `等级 ${item.level} | 事件 ${item.incidents_7d} | 关闭率 ${item.closure_rate}%`,
+            })),
+            "暂无班组评分"
+        );
+        renderMetricList(
+            "risk-anomaly-list",
+            zones.slice(0, 5).map((item) => ({
+                title: item.zone_name,
+                value: item.anomaly_score,
+                meta: `24h ${item.alerts_1d} | 倍数 ${item.surge_ratio} | critical ${item.critical_3d}`,
+            })),
+            "暂无趋势异常"
+        );
+    }
+
+    function renderGovernancePanels() {
+        const governance = state.governanceSummary || {};
+        const maintenance = state.maintenanceHealth || {};
+        const activeModel = governance.active_model || {};
+        renderCompactKpis("governance-kpis", [
+            ["当前模型", activeModel.model_key || activeModel.name || "-", activeModel.version_code || "未同步"],
+            ["版本数", governance.total_versions ?? 0, `灰度 ${governance.gray_rollouts ?? 0}`],
+            ["评审通过", governance.approved_reviews ?? 0, `驳回 ${governance.rejected_reviews ?? 0}`],
+            ["回滚事件", governance.rollback_events ?? 0, governance.latest_rollout?.rollout_code || "暂无"],
+        ]);
+
+        const healthList = document.getElementById("maintenance-health-list");
+        if (healthList) {
+            const tableCounts = maintenance.table_counts || {};
+            const items = [
+                { label: "数据库", detail: maintenance.database?.name || "-", status: maintenance.database?.status || "down" },
+                { label: "Schema 标记", detail: maintenance.schema_marker_path || "-", status: maintenance.schema_marker_exists ? "ok" : "warn" },
+                { label: "alerts / incidents", detail: `${tableCounts.alerts ?? 0} / ${tableCounts.incident_cases ?? 0}`, status: "ok" },
+                { label: "devices / rules", detail: `${tableCounts.devices ?? 0} / ${tableCounts.rules ?? 0}`, status: "ok" },
+                { label: "model versions", detail: `${tableCounts.model_versions ?? 0}`, status: Number(tableCounts.model_versions ?? 0) > 0 ? "ok" : "warn" },
+            ];
+            healthList.innerHTML = items.map((item) => `
+                <div class="check-item">
+                    <div>
+                        <div class="feed-title">${escapeHtml(item.label)}</div>
+                        <div class="feed-meta">${escapeHtml(item.detail)}</div>
+                    </div>
+                    ${textStatus(item.status)}
+                </div>
+            `).join("");
+        }
+
+        document.getElementById("rollout-events-table").innerHTML = buildRolloutEventsTable();
+        document.getElementById("release-reviews-table").innerHTML = buildReleaseReviewsTable();
+        document.getElementById("zone-responsibility-table").innerHTML = buildZoneResponsibilityTable();
+        document.getElementById("cross-camera-table").innerHTML = buildCrossCameraTable();
+        document.getElementById("team-score-history-table").innerHTML = buildTeamScoreHistoryTable();
+    }
+
+    function buildZoneResponsibilityTable() {
+        if (!state.zoneResponsibilityProfiles.length) {
+            return '<div class="empty-state compact">暂无区域责任档案</div>';
+        }
+        const rows = state.zoneResponsibilityProfiles.map((item) => `
+            <tr>
+                <td class="cell-code">${escapeHtml(item.zone_name || "-")}</td>
+                <td><input class="mini-input" data-zone-team="${escapeHtml(item.zone_name || "")}" value="${escapeHtml(item.team_name || "")}" placeholder="责任班组"></td>
+                <td><input class="mini-input" data-zone-owner="${escapeHtml(item.zone_name || "")}" value="${escapeHtml(item.owner_name || "")}" placeholder="责任人"></td>
+                <td><input class="mini-input" data-zone-phone="${escapeHtml(item.zone_name || "")}" value="${escapeHtml(item.owner_phone || "")}" placeholder="联系电话"></td>
+                <td><input class="mini-input" data-zone-wecom="${escapeHtml(item.zone_name || "")}" value="${escapeHtml(item.owner_wecom_userid || "")}" placeholder="企业微信 UserID"></td>
+                <td>
+                    <label class="check-row compact-check">
+                        <input type="checkbox" data-zone-urgent="${escapeHtml(item.zone_name || "")}" ${item.urgent_notify_enabled ? "checked" : ""}>
+                        <span>高危直达</span>
+                    </label>
+                </td>
+                <td><button class="btn btn-secondary" data-zone-save="${escapeHtml(item.zone_name || "")}">保存</button></td>
+            </tr>
+        `).join("");
+        setTimeout(bindZoneResponsibilityActions, 0);
+        return `
+            <table>
+                <thead><tr><th>区域</th><th>责任班组</th><th>责任人</th><th>电话</th><th>企业微信</th><th>通知</th><th>操作</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function bindZoneResponsibilityActions() {
+        document.querySelectorAll("[data-zone-save]").forEach((button) => {
+            button.onclick = async () => {
+                const zoneName = button.dataset.zoneSave || "";
+                const payload = {
+                    zone_name: zoneName,
+                    team_name: document.querySelector(`[data-zone-team="${zoneName}"]`)?.value?.trim() || "",
+                    owner_name: document.querySelector(`[data-zone-owner="${zoneName}"]`)?.value?.trim() || "",
+                    owner_phone: document.querySelector(`[data-zone-phone="${zoneName}"]`)?.value?.trim() || "",
+                    owner_wecom_userid: document.querySelector(`[data-zone-wecom="${zoneName}"]`)?.value?.trim() || "",
+                    urgent_notify_enabled: Boolean(document.querySelector(`[data-zone-urgent="${zoneName}"]`)?.checked),
+                    notify_enabled: true,
+                };
+                try {
+                    await apiCall("/api/platform/zone-responsibility-profiles", {
+                        method: "POST",
+                        body: JSON.stringify(payload),
+                    });
+                    showError("settings-msg", `已保存 ${zoneName} 责任映射`, 2500);
+                    await Promise.all([loadGovernanceData(), loadIncidents()]);
+                } catch (error) {
+                    showError("settings-msg", `保存失败: ${error.message}`, 3000);
+                }
+            };
+        });
+    }
+
+    function buildRolloutEventsTable() {
+        if (!state.modelRolloutEvents.length) {
+            return '<div class="empty-state compact">暂无模型发布记录</div>';
+        }
+        const rows = state.modelRolloutEvents.map((item) => `
+            <tr>
+                <td class="cell-code">${escapeHtml(item.rollout_code || "-")}</td>
+                <td>${escapeHtml(item.target_model_key || "-")}<div class="feed-meta">${escapeHtml(item.model_name || "")}</div></td>
+                <td>${escapeHtml(item.rollout_type || "-")}</td>
+                <td>${textStatus(item.status || "planned")}</td>
+                <td>${escapeHtml(item.executed_at || item.updated_at || "-")}</td>
+            </tr>
+        `).join("");
+        return `
+            <table>
+                <thead><tr><th>编号</th><th>目标模型</th><th>类型</th><th>状态</th><th>时间</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function buildReleaseReviewsTable() {
+        if (!state.modelReleaseReviews.length) {
+            return '<div class="empty-state compact">暂无发布评审</div>';
+        }
+        const rows = state.modelReleaseReviews.map((item) => `
+            <tr>
+                <td class="cell-code">${escapeHtml(item.review_code || "-")}</td>
+                <td>${escapeHtml(item.model_key || "-")}</td>
+                <td>${textStatus(item.decision || "pending")}</td>
+                <td>${escapeHtml(item.reviewer || "-")}</td>
+                <td>${escapeHtml(item.updated_at || "-")}</td>
+            </tr>
+        `).join("");
+        return `
+            <table>
+                <thead><tr><th>评审编号</th><th>模型</th><th>结论</th><th>评审人</th><th>更新时间</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function buildCrossCameraTable() {
+        if (!state.crossCameraClusters.length) {
+            return '<div class="empty-state compact">暂无跨镜头关联事件</div>';
+        }
+        const rows = state.crossCameraClusters.map((item) => `
+            <tr>
+                <td class="cell-code">${escapeHtml(item.cluster_code || "-")}</td>
+                <td>${escapeHtml(item.zone_name || "-")}</td>
+                <td>${escapeHtml(item.device_count ?? 0)}</td>
+                <td>${escapeHtml(item.incident_count ?? 0)}</td>
+                <td>${textStatus(item.status || "open")}</td>
+            </tr>
+        `).join("");
+        return `
+            <table>
+                <thead><tr><th>聚类编号</th><th>区域</th><th>设备数</th><th>事件数</th><th>状态</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function buildTeamScoreHistoryTable() {
+        if (!state.teamScoreHistory.length) {
+            return '<div class="empty-state compact">暂无班组历史快照</div>';
+        }
+        const rows = state.teamScoreHistory.map((item) => `
+            <tr>
+                <td>${escapeHtml(item.snapshot_date || "-")}</td>
+                <td>${escapeHtml(item.team_name || "-")}</td>
+                <td>${escapeHtml(item.score ?? 0)}</td>
+                <td>${escapeHtml(item.level || "-")}</td>
+                <td>${escapeHtml(item.closure_rate ?? 0)}%</td>
+            </tr>
+        `).join("");
+        return `
+            <table>
+                <thead><tr><th>日期</th><th>班组</th><th>得分</th><th>等级</th><th>关闭率</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
     }
 
     function renderLiveAlerts() {
@@ -933,14 +1328,16 @@ document.addEventListener("DOMContentLoaded", () => {
     function renderIncidents() {
         const rows = state.incidents.map((incident) => {
             const imageUrl = safeAssetUrl(incident.image_path);
+            const isActive = String(incident.id) === String(state.selectedIncidentId);
             return `
-                <tr>
+                <tr class="${isActive ? "table-row-active" : ""}">
                     <td class="cell-code">${escapeHtml(incident.incident_code)}</td>
                     <td>${escapeHtml(incident.title)}<div class="feed-meta">${escapeHtml(incident.description || "")}</div></td>
                     <td>${labelType(incident.violation_type)}</td>
                     <td>${severityTag(incident.severity)}</td>
                     <td>${escapeHtml(incident.source_device_code)}</td>
                     <td>${escapeHtml(incident.zone_name || "-")}</td>
+                    <td>${textStatus(incident.review_status || "pending_review")}</td>
                     <td>
                         <select class="mini-select" data-incident-status="${incident.id}">
                             <option value="new" ${incident.status === "new" ? "selected" : ""}>new</option>
@@ -949,12 +1346,17 @@ document.addEventListener("DOMContentLoaded", () => {
                             <option value="closed" ${incident.status === "closed" ? "selected" : ""}>closed</option>
                         </select>
                     </td>
-                    <td><input class="mini-input" data-incident-owner="${incident.id}" value="${escapeHtml(incident.owner_name || "")}" placeholder="处理人"></td>
+                    <td><input class="mini-input" data-incident-owner="${incident.id}" value="${escapeHtml(incident.owner_name || "")}" placeholder="处理人"><div class="feed-meta">${escapeHtml(incident.responsible_team || "-")}</div></td>
                     <td><input class="mini-input" data-incident-note="${incident.id}" value="${escapeHtml(incident.action_notes || "")}" placeholder="处理意见"></td>
                     <td>
                         ${imageUrl ? `<a href="${imageUrl}" target="_blank"><img src="${imageUrl}" class="archive-thumb" alt="snapshot"></a>` : "-"}
                     </td>
-                    <td><button class="btn btn-secondary" data-incident-save="${incident.id}">更新</button></td>
+                    <td>
+                        <div class="inline-actions">
+                            <button class="btn btn-secondary" data-incident-open="${incident.id}">查看</button>
+                            <button class="btn btn-secondary" data-incident-save="${incident.id}">更新</button>
+                        </div>
+                    </td>
                 </tr>
             `;
         }).join("");
@@ -969,6 +1371,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         <th>等级</th>
                         <th>设备</th>
                         <th>区域</th>
+                        <th>审核</th>
                         <th>状态</th>
                         <th>处理人</th>
                         <th>处理意见</th>
@@ -990,7 +1393,298 @@ document.addEventListener("DOMContentLoaded", () => {
                     method: "PATCH",
                     body: JSON.stringify({ status, owner_name, action_notes }),
                 });
+                state.selectedIncidentId = id;
                 await Promise.all([loadIncidents(), loadOverviewData(), loadAuditLogs()]);
+            });
+        });
+
+        document.querySelectorAll("[data-incident-open]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                state.selectedIncidentId = button.dataset.incidentOpen;
+                renderIncidents();
+                await loadIncidentWorkbench();
+            });
+        });
+    }
+
+    function renderIncidentWorkbench() {
+        const incident = getSelectedIncident();
+        const summaryEl = document.getElementById("incident-detail-summary");
+        if (!incident) {
+            summaryEl.textContent = "当前没有可处理的事件工单。";
+            renderCompactKpis("incident-closure-kpis", []);
+            document.getElementById("incident-timeline").innerHTML = '<div class="empty-state compact">暂无时间线</div>';
+            document.getElementById("incident-accountability-chain").innerHTML = '<div class="empty-state compact">暂无责任链数据</div>';
+            document.getElementById("incident-review-queue").innerHTML = '<div class="empty-state compact">暂无待复核样本</div>';
+            document.getElementById("incident-corrective-table").innerHTML = '<div class="empty-state compact">暂无整改任务</div>';
+            document.getElementById("incident-verification-table").innerHTML = '<div class="empty-state compact">暂无复核任务</div>';
+            document.getElementById("incident-dispatch-table").innerHTML = '<div class="empty-state compact">暂无调度建议</div>';
+            document.getElementById("incident-escalation-table").innerHTML = '<div class="empty-state compact">暂无责任升级</div>';
+            return;
+        }
+
+        summaryEl.textContent = `${incident.incident_code} | ${incident.title} | ${labelType(incident.violation_type)} | 审核 ${incident.review_status || "pending_review"} | 状态 ${incident.status || "new"} | 责任班组 ${incident.responsible_team || incident.zone_name || "待分配"} | 责任人 ${incident.owner_name || incident.suggested_owner || "待分配"}${incident.owner_phone ? ` | 电话 ${incident.owner_phone}` : ""}${incident.agent_summary ? `\n${incident.agent_summary}` : ""}${incident.suggested_actions ? `\n整改建议：${incident.suggested_actions}` : ""}`;
+
+        const chain = state.incidentAccountability || {};
+        const gate = chain.closure_gate || {};
+        renderCompactKpis("incident-closure-kpis", [
+            ["事件状态", incident.status || "new", incident.severity || "medium"],
+            ["整改任务", state.correctiveActions.length, gate.has_corrective_action ? "已生成" : "待生成"],
+            ["复核任务", state.verificationReviews.length, gate.has_verification_review ? "已生成" : "待生成"],
+            ["闭环闸门", gate.can_close ? "可关闭" : "未通过", "采集-识别-告警-AI分析-处置-复盘"],
+        ]);
+
+        const timelineItems = state.incidentTimeline || [];
+        document.getElementById("incident-timeline").innerHTML = timelineItems.length ? timelineItems.map((item) => `
+            <div class="timeline-item">
+                <div class="timeline-meta">
+                    <span>${escapeHtml(item.kind || "event")}</span>
+                    <span>${escapeHtml(item.timestamp || "-")}</span>
+                </div>
+                <div class="timeline-title">${escapeHtml(item.title || "-")}</div>
+                <div class="timeline-detail">${escapeHtml(item.detail || "")}</div>
+            </div>
+        `).join("") : '<div class="empty-state compact">暂无时间线</div>';
+
+        renderMetricList(
+            "incident-accountability-chain",
+            (chain.responsibility_chain || []).map((item) => ({
+                title: `${item.role || "owner"} · ${item.owner || "未分配"}`,
+                meta: [item.action_code, item.review_code, item.due_at].filter(Boolean).join(" | "),
+                value: item.status || "-",
+            })),
+            "暂无责任链数据"
+        );
+
+        renderMetricList(
+            "incident-review-queue",
+            state.reviewQueue.slice(0, 6).map((item) => ({
+                title: `${item.incident_code || "-"} · ${labelType(item.violation_type)}`,
+                meta: `${item.zone_name || "-"} | conf ${Number(item.detection_confidence || 0).toFixed(2)}`,
+                value: item.review_status || "pending_review",
+            })),
+            "暂无待复核样本"
+        );
+
+        document.getElementById("incident-corrective-table").innerHTML = buildCorrectiveTable();
+        document.getElementById("incident-verification-table").innerHTML = buildVerificationTable();
+        document.getElementById("incident-dispatch-table").innerHTML = buildDispatchTable();
+        document.getElementById("incident-escalation-table").innerHTML = buildEscalationTable();
+        bindIncidentWorkbenchActions();
+    }
+
+    function buildCorrectiveTable() {
+        if (!state.correctiveActions.length) {
+            return '<div class="empty-state compact">暂无整改任务，点击“生成整改任务”即可基于当前事件补齐。</div>';
+        }
+        const rows = state.correctiveActions.map((item) => `
+            <tr>
+                <td class="cell-code">${escapeHtml(item.action_code || "-")}</td>
+                <td>${escapeHtml(item.title || "-")}<div class="feed-meta">${escapeHtml(item.root_cause || "")}</div></td>
+                <td>
+                    <select class="mini-select" data-corrective-status="${item.id}">
+                        <option value="open" ${item.status === "open" ? "selected" : ""}>open</option>
+                        <option value="in_progress" ${item.status === "in_progress" ? "selected" : ""}>in_progress</option>
+                        <option value="completed" ${item.status === "completed" ? "selected" : ""}>completed</option>
+                        <option value="closed" ${item.status === "closed" ? "selected" : ""}>closed</option>
+                    </select>
+                </td>
+                <td><input class="mini-input" data-corrective-assignee="${item.id}" value="${escapeHtml(item.assignee || "")}" placeholder="责任人"></td>
+                <td><input class="mini-input" data-corrective-measures="${item.id}" value="${escapeHtml(item.measures_text || "")}" placeholder="整改措施"></td>
+                <td>${escapeHtml(item.due_at || "-")}</td>
+                <td><button class="btn btn-secondary" data-corrective-save="${item.id}">保存</button></td>
+            </tr>
+        `).join("");
+        return `
+            <table>
+                <thead>
+                    <tr>
+                        <th>整改编号</th>
+                        <th>任务</th>
+                        <th>状态</th>
+                        <th>责任人</th>
+                        <th>整改措施</th>
+                        <th>到期时间</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function buildVerificationTable() {
+        if (!state.verificationReviews.length) {
+            return '<div class="empty-state compact">暂无复核任务，整改完成后可生成复核任务。</div>';
+        }
+        const rows = state.verificationReviews.map((item) => `
+            <tr>
+                <td class="cell-code">${escapeHtml(item.review_code || "-")}</td>
+                <td>${escapeHtml(item.corrective_title || item.action_code || "-")}</td>
+                <td>
+                    <select class="mini-select" data-verification-result="${item.id}">
+                        <option value="pending" ${item.result === "pending" ? "selected" : ""}>pending</option>
+                        <option value="passed" ${item.result === "passed" ? "selected" : ""}>passed</option>
+                        <option value="rejected" ${item.result === "rejected" ? "selected" : ""}>rejected</option>
+                    </select>
+                </td>
+                <td><input class="mini-input" data-verification-reviewer="${item.id}" value="${escapeHtml(item.reviewer || "")}" placeholder="复核人"></td>
+                <td><input class="mini-input" data-verification-score="${item.id}" value="${escapeHtml(item.score ?? 0)}" placeholder="评分"></td>
+                <td><input class="mini-input" data-verification-note="${item.id}" value="${escapeHtml(item.evidence_note || "")}" placeholder="证据说明"></td>
+                <td><button class="btn btn-secondary" data-verification-save="${item.id}">保存</button></td>
+            </tr>
+        `).join("");
+        return `
+            <table>
+                <thead>
+                    <tr>
+                        <th>复核编号</th>
+                        <th>关联整改</th>
+                        <th>结果</th>
+                        <th>复核人</th>
+                        <th>评分</th>
+                        <th>证据说明</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function buildDispatchTable() {
+        if (!state.dispatchRecommendations.length) {
+            return '<div class="empty-state compact">暂无调度建议，可按事件风险自动推荐应急资源。</div>';
+        }
+        const rows = state.dispatchRecommendations.map((item) => `
+            <tr>
+                <td class="cell-code">${escapeHtml(item.recommendation_code || "-")}</td>
+                <td>${escapeHtml(item.primary_resource_name || "-")}<div class="feed-meta">${escapeHtml(item.backup_resource_name || "无备用资源")}</div></td>
+                <td>${severityTag(item.priority || "medium")}</td>
+                <td>${escapeHtml(item.dispatch_score ?? "-")}</td>
+                <td>${escapeHtml(item.rationale_text || "-")}</td>
+                <td>
+                    <select class="mini-select" data-dispatch-status="${item.id}">
+                        <option value="open" ${item.status === "open" ? "selected" : ""}>open</option>
+                        <option value="confirmed" ${item.status === "confirmed" ? "selected" : ""}>confirmed</option>
+                        <option value="closed" ${item.status === "closed" ? "selected" : ""}>closed</option>
+                    </select>
+                </td>
+                <td><button class="btn btn-secondary" data-dispatch-save="${item.id}">保存</button></td>
+            </tr>
+        `).join("");
+        return `
+            <table>
+                <thead>
+                    <tr>
+                        <th>建议编号</th>
+                        <th>主备资源</th>
+                        <th>优先级</th>
+                        <th>得分</th>
+                        <th>推荐理由</th>
+                        <th>状态</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function buildEscalationTable() {
+        if (!state.accountabilityEscalations.length) {
+            return '<div class="empty-state compact">暂无责任升级项，系统会对逾期整改和逾期复核自动拉起追踪。</div>';
+        }
+        const rows = state.accountabilityEscalations.map((item) => `
+            <tr>
+                <td class="cell-code">${escapeHtml(item.escalation_code || "-")}</td>
+                <td>${escapeHtml(item.owner_name || "-")}<div class="feed-meta">${escapeHtml(item.action_required || "")}</div></td>
+                <td>${severityTag(item.severity || "medium")}</td>
+                <td>${escapeHtml(item.reason_text || "-")}</td>
+                <td>${escapeHtml(item.due_at || "-")}</td>
+                <td>
+                    <select class="mini-select" data-escalation-status="${item.id}">
+                        <option value="open" ${item.status === "open" ? "selected" : ""}>open</option>
+                        <option value="tracking" ${item.status === "tracking" ? "selected" : ""}>tracking</option>
+                        <option value="closed" ${item.status === "closed" ? "selected" : ""}>closed</option>
+                    </select>
+                </td>
+                <td><button class="btn btn-secondary" data-escalation-save="${item.id}">保存</button></td>
+            </tr>
+        `).join("");
+        return `
+            <table>
+                <thead>
+                    <tr>
+                        <th>升级编号</th>
+                        <th>责任人</th>
+                        <th>等级</th>
+                        <th>原因</th>
+                        <th>处理时限</th>
+                        <th>状态</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    function bindIncidentWorkbenchActions() {
+        document.querySelectorAll("[data-corrective-save]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const id = button.dataset.correctiveSave;
+                await apiCall(`/api/platform/corrective-actions/${id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        status: document.querySelector(`[data-corrective-status="${id}"]`).value,
+                        assignee: document.querySelector(`[data-corrective-assignee="${id}"]`).value,
+                        measures_text: document.querySelector(`[data-corrective-measures="${id}"]`).value,
+                    }),
+                });
+                await Promise.all([loadIncidentWorkbench(), loadAuditLogs(), loadOverviewData()]);
+            });
+        });
+
+        document.querySelectorAll("[data-verification-save]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const id = button.dataset.verificationSave;
+                await apiCall(`/api/platform/verification-reviews/${id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        result: document.querySelector(`[data-verification-result="${id}"]`).value,
+                        reviewer: document.querySelector(`[data-verification-reviewer="${id}"]`).value,
+                        score: Number(document.querySelector(`[data-verification-score="${id}"]`).value || 0),
+                        evidence_note: document.querySelector(`[data-verification-note="${id}"]`).value,
+                    }),
+                });
+                await Promise.all([loadIncidents(), loadAuditLogs(), loadOverviewData()]);
+            });
+        });
+
+        document.querySelectorAll("[data-dispatch-save]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const id = button.dataset.dispatchSave;
+                await apiCall(`/api/platform/dispatch-recommendations/${id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        status: document.querySelector(`[data-dispatch-status="${id}"]`).value,
+                    }),
+                });
+                await Promise.all([loadIncidentWorkbench(), loadAuditLogs()]);
+            });
+        });
+
+        document.querySelectorAll("[data-escalation-save]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const id = button.dataset.escalationSave;
+                await apiCall(`/api/platform/accountability-escalations/${id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({
+                        status: document.querySelector(`[data-escalation-status="${id}"]`).value,
+                    }),
+                });
+                await Promise.all([loadIncidentWorkbench(), loadAuditLogs()]);
             });
         });
     }
@@ -1052,6 +1746,46 @@ document.addEventListener("DOMContentLoaded", () => {
                 <tbody>${rows}</tbody>
             </table>
         `;
+    }
+
+    async function refreshIncidentSuggestion() {
+        const incident = ensureSelectedIncident();
+        if (!incident) return;
+        await apiCall(`/api/platform/incidents/${incident.id}/refresh-suggestion`, { method: "POST", body: JSON.stringify({ incident_id: Number(incident.id) }) });
+        await Promise.all([loadIncidents(), loadAuditLogs()]);
+    }
+
+    async function reviewIncident(approved) {
+        const incident = ensureSelectedIncident();
+        if (!incident) return;
+        const reviewer = window.prompt("审核人", incident.owner_name || "Safety Supervisor") || "";
+        const note = window.prompt(approved ? "通过说明" : "驳回原因", approved ? "确认告警有效，进入处置流程。" : "疑似误报，需要人工复核。") || "";
+        await apiCall(`/api/platform/incidents/${incident.id}/review`, {
+            method: "POST",
+            body: JSON.stringify({ approved, reviewer, note }),
+        });
+        await Promise.all([loadIncidents(), loadOverviewData(), loadAuditLogs()]);
+    }
+
+    async function syncIncidentCorrectiveAction() {
+        const incident = ensureSelectedIncident();
+        if (!incident) return;
+        await apiCall(`/api/platform/incidents/${incident.id}/corrective-action`, { method: "POST" });
+        await Promise.all([loadIncidentWorkbench(), loadAuditLogs()]);
+    }
+
+    async function syncIncidentVerificationReview() {
+        const incident = ensureSelectedIncident();
+        if (!incident) return;
+        await apiCall(`/api/platform/incidents/${incident.id}/verification-review`, { method: "POST" });
+        await Promise.all([loadIncidentWorkbench(), loadAuditLogs()]);
+    }
+
+    async function syncIncidentDispatchRecommendation() {
+        const incident = ensureSelectedIncident();
+        if (!incident) return;
+        await apiCall(`/api/platform/incidents/${incident.id}/dispatch-recommendation`, { method: "POST" });
+        await Promise.all([loadIncidentWorkbench(), loadAuditLogs()]);
     }
 
     async function createDevice() {
@@ -1410,6 +2144,13 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    function setMaintenanceResult(message, tone = "") {
+        const el = document.getElementById("maintenance-result");
+        if (!el) return;
+        el.className = `probe-result ${tone}`.trim();
+        el.textContent = message;
+    }
+
     async function switchModel() {
         const selected = document.querySelector('input[name="model-choice"]:checked');
         if (!selected) return;
@@ -1423,8 +2164,23 @@ document.addEventListener("DOMContentLoaded", () => {
             syncLegacyMonitorFeed();
             await loadModels();
             await loadSystemReadiness();
+            await loadGovernanceData();
         } catch (error) {
             showError("settings-msg", `切换失败: ${error.message}`, 3000);
+        }
+    }
+
+    async function syncModelRegistry() {
+        showError("settings-msg", "正在同步模型注册表...", 0);
+        try {
+            const data = await apiCall("/api/platform/model-versions/sync", {
+                method: "POST",
+                body: JSON.stringify({ activate_current: true }),
+            });
+            showError("settings-msg", `已同步 ${data.data?.synced?.length || 0} 个模型版本`, 3000);
+            await Promise.all([loadModels(), loadGovernanceData(), loadAuditLogs()]);
+        } catch (error) {
+            showError("settings-msg", `同步失败: ${error.message}`, 3000);
         }
     }
 
@@ -1474,7 +2230,7 @@ async function saveSettings() {
                 body: JSON.stringify(payload),
             });
             showError("settings-msg", data.message || "设置已保存", 2500);
-            await Promise.all([loadSettings(), loadSystemReadiness(), loadAIStatus(), loadVideoSummary()]);
+            await Promise.all([loadSettings(), loadSystemReadiness(), loadAIStatus(), loadVideoSummary(), loadGovernanceData()]);
         } catch (error) {
             showError("settings-msg", `保存失败: ${error.message}`, 3000);
         }
@@ -1489,6 +2245,89 @@ async function saveSettings() {
             showError("settings-msg", data.message || "企业微信测试消息已发送", 3000);
         } catch (error) {
             showError("settings-msg", `企业微信测试失败: ${error.message}`, 3000);
+        }
+    }
+
+    async function previewMaintenanceRun() {
+        setMaintenanceResult("正在生成维护预演结果...");
+        try {
+            const data = await apiCall("/api/platform/maintenance/run", {
+                method: "POST",
+                body: JSON.stringify({
+                    seed_platform: true,
+                    seed_templates: true,
+                    sync_incidents: true,
+                    operator_name: "console",
+                    dry_run: true,
+                }),
+            });
+            setMaintenanceResult(JSON.stringify(data.data || {}, null, 2), "ok");
+            await loadGovernanceData();
+        } catch (error) {
+            setMaintenanceResult(`维护预演失败：${error.message}`, "danger");
+        }
+    }
+
+    async function runIncidentSyncMaintenance() {
+        setMaintenanceResult("正在补齐历史告警到事件工单...");
+        try {
+            const data = await apiCall("/api/platform/maintenance/run", {
+                method: "POST",
+                body: JSON.stringify({
+                    sync_incidents: true,
+                    operator_name: "console",
+                    dry_run: false,
+                    confirm_high_risk: true,
+                }),
+            });
+            setMaintenanceResult(JSON.stringify(data.data || {}, null, 2), "ok");
+            await Promise.all([loadIncidents(), loadOverviewData(), loadCommandCenterData(), loadGovernanceData(), loadAuditLogs()]);
+        } catch (error) {
+            setMaintenanceResult(`补齐失败：${error.message}`, "danger");
+        }
+    }
+
+    async function runOverdueScan() {
+        setMaintenanceResult("正在运行超时事件扫描...");
+        try {
+            const data = await apiCall("/api/platform/risk-engine/run-overdue-scan", { method: "POST" });
+            setMaintenanceResult(JSON.stringify(data.data || {}, null, 2), "ok");
+            await Promise.all([loadIncidents(), loadOverviewData(), loadCommandCenterData(), loadAuditLogs()]);
+        } catch (error) {
+            setMaintenanceResult(`扫描失败：${error.message}`, "danger");
+        }
+    }
+
+    async function runCrossCameraScan() {
+        setMaintenanceResult("正在运行跨镜头聚类...");
+        try {
+            const data = await apiCall("/api/platform/cross-camera-clusters/run-scan?window_hours=24&bucket_minutes=10", { method: "POST" });
+            setMaintenanceResult(JSON.stringify(data.data || {}, null, 2), "ok");
+            await Promise.all([loadGovernanceData(), loadAuditLogs()]);
+        } catch (error) {
+            setMaintenanceResult(`聚类失败：${error.message}`, "danger");
+        }
+    }
+
+    async function runAccountabilityScan() {
+        setMaintenanceResult("正在运行责任追踪扫描...");
+        try {
+            const data = await apiCall("/api/platform/accountability-escalations/run-scan", { method: "POST" });
+            setMaintenanceResult(JSON.stringify(data.data || {}, null, 2), "ok");
+            await Promise.all([loadIncidentWorkbench(), loadGovernanceData(), loadAuditLogs()]);
+        } catch (error) {
+            setMaintenanceResult(`责任扫描失败：${error.message}`, "danger");
+        }
+    }
+
+    async function snapshotTeamScores() {
+        setMaintenanceResult("正在生成班组评分快照...");
+        try {
+            const data = await apiCall("/api/platform/team-safety-scores/snapshot", { method: "POST" });
+            setMaintenanceResult(JSON.stringify(data.data || {}, null, 2), "ok");
+            await Promise.all([loadGovernanceData(), loadCommandCenterData(), loadAuditLogs()]);
+        } catch (error) {
+            setMaintenanceResult(`生成快照失败：${error.message}`, "danger");
         }
     }
 
@@ -1559,6 +2398,11 @@ async function saveSettings() {
     const drawPolygon = () => window.drawPolygon?.();
 
     document.getElementById("btn-login").addEventListener("click", login);
+    const deepLinkToken = new URLSearchParams(window.location.search).get("token");
+    if (deepLinkToken) {
+        state.token = deepLinkToken;
+        sessionStorage.setItem("workshopSafetyToken", state.token);
+    }
     if (state.token) {
         loginOverlay.classList.remove("active");
         appShell.classList.remove("hidden");

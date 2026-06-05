@@ -1,0 +1,167 @@
+{
+  "base_url": "http://127.0.0.1:8016",
+  "sample_video": "D:\\bishe\\data\\test_video.mp4",
+  "checks": [
+    {
+      "name": "healthz",
+      "passed": true,
+      "blocking": true,
+      "detail": "status=200 body={'status': 'ok', 'service': 'workshop-safety', 'environment': 'development'}"
+    },
+    {
+      "name": "login",
+      "passed": true,
+      "blocking": true,
+      "detail": "status=200 body={'status': 'success', 'token': 'workshop_safety_admin_token_2026'}"
+    },
+    {
+      "name": "system_readiness",
+      "passed": true,
+      "blocking": true,
+      "detail": "runtime_ready=True production_ready=False"
+    },
+    {
+      "name": "model_governance",
+      "passed": true,
+      "blocking": true,
+      "detail": "total_versions=2 rollback_events=0"
+    },
+    {
+      "name": "maintenance_preview",
+      "passed": true,
+      "blocking": true,
+      "detail": "seed=preview sync=preview"
+    },
+    {
+      "name": "offline_detection",
+      "passed": true,
+      "blocking": true,
+      "detail": "type=video detections=53 output=/outputs/99353b61f8974361914562fd7d8ada60_result.mp4",
+      "extra": {
+        "summary": {
+          "source_name": "test_video.mp4",
+          "file_size_bytes": 6031199,
+          "model_key": "original",
+          "model_label": "生产检测模型",
+          "conf_threshold": 0.4,
+          "width": 768,
+          "height": 432,
+          "fps": 12.0,
+          "processed_seconds": 53.92,
+          "class_counts": [
+            {
+              "label": "Gloves",
+              "count": 17
+            },
+            {
+              "label": "Person",
+              "count": 14
+            },
+            {
+              "label": "Vest",
+              "count": 10
+            },
+            {
+              "label": "Helmet",
+              "count": 6
+            },
+            {
+              "label": "Non-Helmet",
+              "count": 6
+            }
+          ],
+          "processing_seconds": 11.77
+        }
+      }
+    },
+    {
+      "name": "alerts_archive",
+      "passed": true,
+      "blocking": true,
+      "detail": "alerts=20"
+    },
+    {
+      "name": "incident_workflow_presence",
+      "passed": true,
+      "blocking": true,
+      "detail": "incidents=50"
+    },
+    {
+      "name": "incident_review",
+      "passed": true,
+      "blocking": true,
+      "detail": "status=200 body={'status': 'success', 'data': {'incident_id': 433, 'review_status': 'approved', 'status': 'new'}}"
+    },
+    {
+      "name": "corrective_action_sync",
+      "passed": true,
+      "blocking": true,
+      "detail": "status=200 body={'status': 'success', 'data': {'id': 21, 'action_code': 'RECT-20260531181023-729', 'title': 'No helmet corrective action'}}"
+    },
+    {
+      "name": "verification_review_sync",
+      "passed": true,
+      "blocking": true,
+      "detail": "status=200 body={'status': 'success', 'data': {'id': 4, 'review_code': 'VRF-20260531181023-903'}}"
+    },
+    {
+      "name": "dispatch_recommendation_sync",
+      "passed": true,
+      "blocking": true,
+      "detail": "status=200 body={'status': 'success', 'data': {'id': 4, 'recommendation_code': 'DSP-20260531181023-0433', 'incident_id': 433, 'incident_code': 'INC-20260511-0433', 'target_zone': 'Helmet Zone', 'required_tags': ['inspection', 'ppe', 'training'], 'primary_resource': {'id': 2, 'resource_code': 'TEAM-02', 'name': 'PPE Patrol Team', 'zone_name': 'Helmet Zone', 'status': 'available', 'resource_type': 'team', 'matched_tags': ['inspection', 'ppe', 'training'], 'dispatch_score': 139.0}, 'backup_resource': {'id': 1, 'resource_code': 'TEAM-01', 'name': 'Rapid Response Team A', 'zone_name': 'Fire Zone', 'status': 'available', 'resource_type': 'team', 'matched_tags': [], 'dispatch_score': 110.0}, 'rationale_text': 'Primary resource selected for zone Helmet Zone with skill match inspection, ppe, training; backup prepared to reduce single-point response risk.', 'candidate_count': 4}}"
+    },
+    {
+      "name": "incident_timeline",
+      "passed": true,
+      "blocking": true,
+      "detail": "timeline_items=10"
+    },
+    {
+      "name": "accountability_chain",
+      "passed": true,
+      "blocking": true,
+      "detail": "roles=6 can_close=False"
+    },
+    {
+      "name": "ai_status",
+      "passed": true,
+      "blocking": true,
+      "detail": "llm_available=False rag_available=True"
+    },
+    {
+      "name": "ai_query",
+      "passed": true,
+      "blocking": true,
+      "detail": "intent=top_violation llm_enabled=False"
+    },
+    {
+      "name": "ai_report",
+      "passed": true,
+      "blocking": true,
+      "detail": "llm_enabled=False report_len=109"
+    },
+    {
+      "name": "ai_multi_turn_session",
+      "passed": true,
+      "blocking": true,
+      "detail": "session_id=delivery-check-f55a5fa3 messages=4"
+    },
+    {
+      "name": "rag_retrieval",
+      "passed": true,
+      "blocking": true,
+      "detail": "indexed={'inserted': 1, 'mode': 'plain_redis'} results=3"
+    }
+  ],
+  "artifacts": {
+    "upload_output_url": "/outputs/99353b61f8974361914562fd7d8ada60_result.mp4",
+    "incident_id": 433
+  },
+  "summary": {
+    "total_checks": 19,
+    "passed": 19,
+    "failed": 0,
+    "warnings": 0,
+    "ok": true
+  }
+}

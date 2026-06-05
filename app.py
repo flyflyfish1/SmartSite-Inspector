@@ -446,6 +446,19 @@ class CrossCameraClusterUpdateRequest(BaseModel):
 class DispatchRecommendationUpdateRequest(BaseModel):
     status: Optional[str] = None
 
+
+class ZoneResponsibilityProfileUpsertRequest(BaseModel):
+    zone_name: str = Field(min_length=1, max_length=128)
+    team_name: str = Field(default="", max_length=128)
+    owner_name: str = Field(default="", max_length=128)
+    deputy_owner: str = Field(default="", max_length=128)
+    owner_phone: str = Field(default="", max_length=64)
+    owner_wecom_userid: str = Field(default="", max_length=128)
+    escalation_contact: str = Field(default="", max_length=128)
+    notify_enabled: bool = True
+    urgent_notify_enabled: bool = True
+    notes: str = ""
+
 @app.get("/")
 def index(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
@@ -1142,6 +1155,20 @@ def run_risk_engine_overdue_scan(deps=Depends(require_token)):
 @app.get("/api/platform/zone-profiles")
 def get_platform_zone_profiles(deps=Depends(require_token)):
     return {"status": "success", "data": alert_manager.get_zone_profiles()}
+
+
+@app.get("/api/platform/zone-responsibility-profiles")
+def get_platform_zone_responsibility_profiles(deps=Depends(require_token)):
+    return {"status": "success", "data": alert_manager.get_zone_responsibility_profiles()}
+
+
+@app.post("/api/platform/zone-responsibility-profiles")
+def upsert_platform_zone_responsibility_profile(req: ZoneResponsibilityProfileUpsertRequest, deps=Depends(require_token)):
+    try:
+        data = alert_manager.upsert_zone_responsibility_profile(req.model_dump())
+        return {"status": "success", "data": data}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/platform/risk-forecast")

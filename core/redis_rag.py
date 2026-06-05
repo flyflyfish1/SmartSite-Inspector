@@ -27,13 +27,22 @@ class RedisRAG:
         self._supports_redisearch = None
 
     def is_available(self) -> bool:
-        return redis is not None and OpenAI is not None
+        return (
+            redis is not None
+            and OpenAI is not None
+            and bool(os.getenv("OPENAI_API_KEY", "").strip())
+        )
 
     def _get_client(self):
         if not self.is_available():
             raise RuntimeError("missing dependency: redis/openai")
         if self._client is None:
-            self._client = redis.from_url(self.redis_url, decode_responses=False)
+            self._client = redis.from_url(
+                self.redis_url,
+                decode_responses=False,
+                socket_connect_timeout=1,
+                socket_timeout=2,
+            )
             self._client.ping()
         return self._client
 
