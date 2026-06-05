@@ -1447,3 +1447,48 @@ INFO:     127.0.0.1:2751 - "GET /api/alerts?limit=100 HTTP/1.1" 200 OK
 INFO:     127.0.0.1:2751 - "GET /api/alerts?limit=100 HTTP/1.1" 200 OK
 INFO:     127.0.0.1:8234 - "GET /api/stats HTTP/1.1" 200 OK
 INFO:     127.0.0.1:6255 - "GET /api/platform/overview HTTP/1.1" 200 OK
+[DB] audit log write failed: (1406, "Data too long for column 'target_id' at row 1")
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772353651259307306], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772401541451971236], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772194173897450857], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772499300058639706], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772612223123160112], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772358773281131411], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772256362958624713], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772253803475672110], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772176912317793797], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772437730702983288], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772358770031990618], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772194831647615521], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772192274002634126], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772189711381313378], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772022873983626556], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647772614784249510759], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647773201850351351639], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647773201851799588898], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647773547531992256133], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647773499302028360625], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[DB] audit log write failed: (1406, "Data too long for column 'target_id' at row 1")
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802499303135900928], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802396420711329021], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802486500540890996], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802496743183809216], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802501862025135548], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802401542818677186], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802617232822050809], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802184592574943898], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802025433557607808], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802406662489102856], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802176912249882428], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802443031090522840], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802486501547198211], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802437730608252736], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802496742736615278], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802189711722235819], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802192272727104596], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802016360070621479], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802201853863594643], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+[WeCom app] sent -> {"errcode":60020,"errmsg":"not allow to access from your ip, hint: [1780647802035890282689762], from ip: 223.97.49.231, more info at https://open.work.weixin.qq.com/devtool/query?e=60020"}
+INFO:     127.0.0.1:10691 - "GET /api/stats HTTP/1.1" 200 OK
+INFO:     127.0.0.1:8559 - "GET /api/alerts?limit=100 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:14755 - "GET /api/platform/overview HTTP/1.1" 200 OK
